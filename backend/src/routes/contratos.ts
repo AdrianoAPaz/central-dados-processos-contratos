@@ -592,6 +592,118 @@ function valorNumeroEmpenho(raw: Record<string, unknown>): string {
   return [...new Set(empenhos)].join(', ');
 }
 
+// Colunas de cada linha (rateio) da tela "Editando dados para interações" do
+// Betha que não são chaves de primeiro nível da interação (Nº do recebimento,
+// subempenho, tipo/valor da liquidação...) — pedido do usuário (2026-12-09).
+// Mesma lógica do lado da extensão (camposLinhasInteracao em
+// browser-extension/src/shared/campos-relatorio.js), onde está documentada a
+// estrutura confirmada ao vivo.
+const ACOES_LIQUIDACAO = new Set(['LIQUIDAR', 'EM_LIQUIDACAO']);
+
+const ROTULO_VALOR_INTEGRAR: Record<string, string> = {
+  EMPENHAR: 'Valor a empenhar',
+  EMPENHO_COMPLEMENTAR: 'Valor a empenhar',
+  ANULAR_EMPENHO: 'Valor da anulação',
+  LIQUIDAR: 'Valor da liquidação',
+  EM_LIQUIDACAO: 'Valor da liquidação',
+};
+
+type Registro = Record<string, unknown>;
+
+function comoRegistro(v: unknown): Registro | null {
+  return v != null && typeof v === 'object' && !Array.isArray(v) ? (v as Registro) : null;
+}
+
+function linhasDesdobramento(raw: Registro): Registro[] {
+  const lista = raw.desdobramento;
+  return (Array.isArray(lista) ? lista : [lista]).map(comoRegistro).filter((item): item is Registro => item != null);
+}
+
+function juntarLinhas(linhas: Registro[], extrair: (linha: Registro) => unknown): string {
+  return linhas
+    .map(extrair)
+    .filter((v) => v != null && v !== '')
+    .map(String)
+    .join(', ');
+}
+
+function textoMonetario(v: unknown): string | null {
+  if (v == null || v === '' || Number.isNaN(Number(v))) return null;
+  return `R$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function textoSubempenho(sub: unknown): string | null {
+  if (sub == null || sub === '') return null;
+  const obj = comoRegistro(sub);
+  if (!obj) return String(sub);
+  const numero = obj.numeroSubempenho ?? obj.numeroSubEmpenho ?? obj.numero;
+  if (numero == null || typeof numero === 'object') return String(valorCelula(sub));
+  const ano = obj.anoSubempenho ?? obj.anoSubEmpenho ?? obj.ano ?? obj.anoEmpenho;
+  return ano != null ? `${String(numero)}/${String(ano)}` : String(numero);
+}
+
+// Mesmo texto da tela: "1 - Recebido por Camila da Silva Santos".
+function textoRecebimento(rec: unknown): string | null {
+  if (rec == null || rec === '') return null;
+  const obj = comoRegistro(rec);
+  if (!obj) return String(rec);
+  if (obj.numero == null) return String(valorCelula(rec));
+  return obj.nomeResponsavel
+    ? `${String(obj.numero)} - Recebido por ${String(obj.nomeResponsavel)}`
+    : String(obj.numero);
+}
+
+function camposLinhasInteracao(raw: Registro): Array<{ campo: string; valor: string }> {
+  const linhas = linhasDesdobramento(raw);
+  const tipoAcao = typeof raw.tipoAcao === 'string' ? raw.tipoAcao : '';
+  const liquidacao = ACOES_LIQUIDACAO.has(tipoAcao);
+  const campos: Array<{ campo: string; valor: string }> = [];
+  // Linha só aparece quando faz sentido pra ação ou quando algum rateio tem valor.
+  const incluir = (campo: string, valor: string, sempre: boolean) => {
+    if (sempre || valor) campos.push({ campo, valor });
+  };
+
+  incluir(
+    'Descrição do desdobramento',
+    juntarLinhas(linhas, (l) => l.descricaoDesdobramento ?? comoRegistro(l.naturezaDespesaContabil)?.descricao),
+    false,
+  );
+  incluir('Subempenho', juntarLinhas(linhas, (l) => textoSubempenho(l.subempenho)), liquidacao);
+  incluir('Nº do recebimento', juntarLinhas(linhas, (l) => textoRecebimento(l.recebimento)), liquidacao);
+  incluir(
+    'Valor do empenho',
+    juntarLinhas(linhas, (l) => textoMonetario(l.valorEmpenho ?? comoRegistro(l.empenhoContabilidadeBO)?.valorEmpenho)),
+    false,
+  );
+  incluir('Tipo de liquidação', juntarLinhas(linhas, (l) => l.tipoLiquidacaoDesc || l.tipoLiquidacao), liquidacao);
+  incluir(
+    ROTULO_VALOR_INTEGRAR[tipoAcao] ?? 'Valor a integrar',
+    juntarLinhas(linhas, (l) => textoMonetario(l.valorIntegrar)),
+    false,
+  );
+  incluir(
+    'Anexos da linha',
+    juntarLinhas(linhas, (l) => (Array.isArray(l.arquivos) && l.arquivos.length ? valorCelula(l.arquivos) : null)),
+    false,
+  );
+  return campos;
+}
+
+// Fornecedor da interação — o da solicitação de fornecimento (`nomeFornecedor`);
+// sem solicitação, o do recebimento da linha e, por fim, o do contrato.
+function fornecedorInteracao(raw: Registro, fornecedorContrato: string | null): string {
+  const sf = comoRegistro(raw.solicitacaoFornecimento);
+  const candidatos: unknown[] = [
+    sf?.nomeFornecedor,
+    comoRegistro(comoRegistro(sf?.fornecedor)?.pessoa)?.nome,
+    raw.fornecedor != null ? valorCelula(raw.fornecedor) : null,
+    ...linhasDesdobramento(raw).map((l) => comoRegistro(l.recebimento)?.nomeFornecedor),
+    fornecedorContrato,
+  ];
+  const nome = candidatos.find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  return nome ? nome.trim() : '';
+}
+
 // Veículo de publicação (chave contém "veiculo"): o nome exibido é
 // `fornecedor.pessoa.nome` do veículo. Mesma lógica do lado da extensão
 // (browser-extension/src/shared/campos-relatorio.js).
@@ -977,10 +1089,14 @@ function workbookSolicitacaoFornecimento(
 
 function workbookInteracaoContabilidade(
   interacao: NonNullable<Awaited<ReturnType<typeof buscarContrato>>>['interacoesContabilidade'][number],
+  fornecedorContrato: string | null = null,
 ): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   const planilha = workbook.addWorksheet('Interação Contábil');
   const raw = interacao.dadosBrutos as Record<string, unknown>;
+  const linhaFornecedor = { campo: 'Fornecedor', valor: fornecedorInteracao(raw, fornecedorContrato) };
+  // Fornecedor entra logo após a solicitação de fornecimento; sem ela, no fim.
+  const temSolicitacao = Object.prototype.hasOwnProperty.call(raw, 'solicitacaoFornecimento');
   // `contratacao` vira "Sequencial da contratação" — só o sequencial (injetado
   // pela extensão, ver enriquecerSequenciaisContratacao em popup.js), não o
   // objeto cru com flags/id interno que o Betha devolve. Logo após
@@ -989,22 +1105,32 @@ function workbookInteracaoContabilidade(
   const contexto = { entidades: indexarEntidades(raw) };
   preencherPlanilhaCampos(
     planilha,
-    Object.entries(raw).flatMap(([chave, valor]) => {
-      if (chave === 'contratacao') {
-        const sequencial =
-          valor != null && typeof valor === 'object' ? (valor as Record<string, unknown>).sequencial : null;
-        return [{ campo: 'Sequencial da contratação', valor: sequencial != null ? String(sequencial) : '' }];
-      }
-      const linha = { campo: formatarChave(chave), valor: valorCelulaDinamica(chave, valor, contexto) };
-      return chave === 'desdobramento'
-        ? [
-            linha,
-            { campo: 'Despesa', valor: valorNumeroDespesa(valor) },
-            { campo: 'Recurso', valor: valorRecursoDespesa(valor) },
-            { campo: 'Número/ano do empenho', valor: valorNumeroEmpenho(raw) },
-          ]
-        : [linha];
-    }),
+    [
+      ...Object.entries(raw).flatMap(([chave, valor]): Array<{ campo: string; valor: string | number }> => {
+        if (chave === 'contratacao') {
+          const sequencial =
+            valor != null && typeof valor === 'object' ? (valor as Record<string, unknown>).sequencial : null;
+          return [{ campo: 'Sequencial da contratação', valor: sequencial != null ? String(sequencial) : '' }];
+        }
+        // `fornecedor` é sintetizado (ver linhaFornecedor).
+        if (chave === 'fornecedor') return [];
+        if (chave === 'valorTotalIntegrar' && textoMonetario(valor) != null) {
+          return [{ campo: formatarChave(chave), valor: textoMonetario(valor) as string }];
+        }
+        const linha = { campo: formatarChave(chave), valor: valorCelulaDinamica(chave, valor, contexto) };
+        if (chave === 'solicitacaoFornecimento') return [linha, linhaFornecedor];
+        return chave === 'desdobramento'
+          ? [
+              linha,
+              { campo: 'Despesa', valor: valorNumeroDespesa(valor) },
+              { campo: 'Recurso', valor: valorRecursoDespesa(valor) },
+              { campo: 'Número/ano do empenho', valor: valorNumeroEmpenho(raw) },
+              ...camposLinhasInteracao(raw),
+            ]
+          : [linha];
+      }),
+      ...(temSolicitacao ? [] : [linhaFornecedor]),
+    ],
   );
   return workbook;
 }
@@ -1262,7 +1388,7 @@ contratosRouter.get('/:id/relatorio', async (req, res) => {
   // da contratação (ex.: "interacoes-12-2026/") — pedido do usuário.
   const pastaInteracoes = slug(`interações ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`);
   for (const interacao of contrato.interacoesContabilidade) {
-    const buffer = await workbookParaBuffer(workbookInteracaoContabilidade(interacao));
+    const buffer = await workbookParaBuffer(workbookInteracaoContabilidade(interacao, contrato.fornecedorNome));
     arquivoZip.append(buffer, { name: `${pastaInteracoes}/${slug(tituloInteracaoContabilidade(interacao))}.xlsx` });
   }
 

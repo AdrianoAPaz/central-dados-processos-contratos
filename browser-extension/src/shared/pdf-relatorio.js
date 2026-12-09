@@ -476,7 +476,8 @@ export function listarDocumentosRelatorio(contrato) {
   // Todas as interações contábeis agrupadas numa pasta só, "interações" + número
   // da contratação (ex.: "interacoes-12-2026/") — pedido do usuário.
   const pastaInteracoes = slug(`interações ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`)
-  for (const secao of montarSecoesInteracoesContabilidade(contrato.interacoesContabilidade)) {
+  const fornecedorContrato = contrato.fornecedor && contrato.fornecedor.pessoa && contrato.fornecedor.pessoa.nome
+  for (const secao of montarSecoesInteracoesContabilidade(contrato.interacoesContabilidade, fornecedorContrato)) {
     documentos.push({ nome: `${pastaInteracoes}/${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfInteracaoContabilidade(secao) })
   }
 

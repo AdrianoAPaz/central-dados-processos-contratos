@@ -413,7 +413,9 @@ function formatarDataHora(texto) {
 // "número/ano" formatado como o de solicitação de fornecimento — usa
 // `sequencial` (posição da interação dentro do contrato) + o tipo de ação
 // (Empenhar/Liquidar/Pagar) pra identificar cada uma no título.
-export function montarSecoesInteracoesContabilidade(interacoes) {
+// `fornecedorContrato` (nome) é o fallback do campo "Fornecedor" quando a
+// interação não vem de uma solicitação de fornecimento.
+export function montarSecoesInteracoesContabilidade(interacoes, fornecedorContrato = '') {
   if (!Array.isArray(interacoes) || !interacoes.length) return []
 
   return interacoes.map((raw, index) => {
@@ -422,9 +424,13 @@ export function montarSecoesInteracoesContabilidade(interacoes) {
     const titulo = `interação contábil ${identificador}${tipoAcao ? ` (${tipoAcao})` : ''}`
     const campos = []
     const contexto = { entidades: indexarEntidades(raw) }
+    let fornecedorIncluido = false
+    const campoFornecedor = () => ({ label: 'Fornecedor', valor: fornecedorInteracao(raw, fornecedorContrato) })
     for (const [chave, valor] of Object.entries(raw || {})) {
       // `historico` vira tabela própria (ver montarTabelaHistorico), não campo.
       if (chave === 'historico') continue
+      // Fornecedor é sintetizado logo após a solicitação (ver fornecedorInteracao).
+      if (chave === 'fornecedor') continue
       // `contratacao` vira "Sequencial da contratação" — só o sequencial
       // (injetado por popup.js, ver enriquecerSequenciaisContratacao), não o
       // objeto cru com flags/id interno que o Betha devolve.
@@ -435,12 +441,22 @@ export function montarSecoesInteracoesContabilidade(interacoes) {
         })
         continue
       }
-      // Campo monetário (`valor`): símbolo R$ + separadores pt-BR (1.234,56).
-      if (chave === 'valor' && valor != null && valor !== '' && !Number.isNaN(Number(valor))) {
+      // Campo monetário (`valor`, `valorTotalIntegrar`): símbolo R$ +
+      // separadores pt-BR (1.234,56).
+      if (
+        (chave === 'valor' || chave === 'valorTotalIntegrar') &&
+        valor != null &&
+        valor !== '' &&
+        !Number.isNaN(Number(valor))
+      ) {
         campos.push({ label: formatarChave(chave), valor: `R$ ${formatarValor(valor)}` })
         continue
       }
       campos.push({ label: formatarChave(chave), valor: valorCampoDinamico(chave, valor, contexto) })
+      if (chave === 'solicitacaoFornecimento') {
+        campos.push(campoFornecedor())
+        fornecedorIncluido = true
+      }
       // Campo extra "Despesa" logo após "Desdobramento" — pedido do usuário
       // (2026-09-22): o número da despesa (ex.: 291), não o id interno
       // (`despesa.id`) que já aparece dentro de cada rateio. Não é uma chave
@@ -451,8 +467,10 @@ export function montarSecoesInteracoesContabilidade(interacoes) {
         campos.push({ label: 'Despesa', valor: valorNumeroDespesa(valor) })
         campos.push({ label: 'Recurso', valor: valorRecursoDespesa(valor) })
         campos.push({ label: 'Número/ano do empenho', valor: valorNumeroEmpenho(raw) })
+        campos.push(...camposLinhasInteracao(raw))
       }
     }
+    if (!fornecedorIncluido) campos.push(campoFornecedor())
     return { titulo, campos, tabelaHistorico: montarTabelaHistorico(raw && raw.historico) }
   })
 }
@@ -822,6 +840,117 @@ function valorNumeroEmpenho(raw) {
     })
     .filter((v) => v != null)
   return [...new Set(empenhos)].join(', ')
+}
+
+// Colunas de cada linha (rateio) da tela "Editando dados para interações" do
+// Betha que não são chaves de primeiro nível da interação — pedido do
+// usuário (2026-12-09), a começar pelo "Nº do recebimento". Estrutura
+// confirmada ao vivo no GET contratacoes/{id}/interacaocontabil/{interacaoId}
+// (a listagem `integracao-filtros` NÃO traz `recebimento` nem
+// `descricaoDesdobramento`; o service worker completa cada interação com esse
+// detalhe): cada item de `desdobramento` traz `descricaoDesdobramento`,
+// `valorEmpenho`, `valorIntegrar`, `tipoLiquidacao`/`tipoLiquidacaoDesc`,
+// `recebimento` ({ numero, nomeResponsavel, ... }), `arquivos` e, só quando
+// preenchido, `subempenho` (formato ainda não visto ao vivo — sem número
+// reconhecível cai no JSON cru pra conferência manual).
+const ACOES_LIQUIDACAO = new Set(['LIQUIDAR', 'EM_LIQUIDACAO'])
+
+const ROTULO_VALOR_INTEGRAR = {
+  EMPENHAR: 'Valor a empenhar',
+  EMPENHO_COMPLEMENTAR: 'Valor a empenhar',
+  ANULAR_EMPENHO: 'Valor da anulação',
+  LIQUIDAR: 'Valor da liquidação',
+  EM_LIQUIDACAO: 'Valor da liquidação',
+}
+
+function linhasDesdobramento(raw) {
+  const lista = raw && raw.desdobramento
+  return (Array.isArray(lista) ? lista : [lista]).filter((item) => item && typeof item === 'object')
+}
+
+function juntarLinhas(linhas, extrair) {
+  return linhas
+    .map(extrair)
+    .filter((v) => v != null && v !== '')
+    .join(', ')
+}
+
+function textoMonetario(v) {
+  return v != null && v !== '' && !Number.isNaN(Number(v)) ? `R$ ${formatarValor(v)}` : null
+}
+
+function textoSubempenho(sub) {
+  if (sub == null || sub === '') return null
+  if (typeof sub !== 'object') return String(sub)
+  const numero = sub.numeroSubempenho ?? sub.numeroSubEmpenho ?? sub.numero
+  if (numero == null || typeof numero === 'object') return valorTexto(sub)
+  const ano = sub.anoSubempenho ?? sub.anoSubEmpenho ?? sub.ano ?? sub.anoEmpenho
+  return ano != null ? `${numero}/${ano}` : String(numero)
+}
+
+// Mesmo texto da tela: "1 - Recebido por Camila da Silva Santos".
+function textoRecebimento(rec) {
+  if (rec == null || rec === '') return null
+  if (typeof rec !== 'object') return String(rec)
+  if (rec.numero == null) return valorTexto(rec)
+  return rec.nomeResponsavel ? `${rec.numero} - Recebido por ${rec.nomeResponsavel}` : String(rec.numero)
+}
+
+export function camposLinhasInteracao(raw) {
+  const linhas = linhasDesdobramento(raw)
+  const tipoAcao = raw && typeof raw.tipoAcao === 'string' ? raw.tipoAcao : ''
+  const liquidacao = ACOES_LIQUIDACAO.has(tipoAcao)
+  const campos = []
+  // Linha só aparece quando faz sentido pra ação ou quando algum rateio tem valor.
+  const incluir = (label, valor, sempre) => {
+    if (sempre || valor) campos.push({ label, valor })
+  }
+
+  incluir(
+    'Descrição do desdobramento',
+    juntarLinhas(
+      linhas,
+      (l) => l.descricaoDesdobramento ?? (l.naturezaDespesaContabil && l.naturezaDespesaContabil.descricao),
+    ),
+    false,
+  )
+  incluir('Subempenho', juntarLinhas(linhas, (l) => textoSubempenho(l.subempenho)), liquidacao)
+  incluir('Nº do recebimento', juntarLinhas(linhas, (l) => textoRecebimento(l.recebimento)), liquidacao)
+  incluir(
+    'Valor do empenho',
+    juntarLinhas(linhas, (l) =>
+      textoMonetario(l.valorEmpenho ?? (l.empenhoContabilidadeBO && l.empenhoContabilidadeBO.valorEmpenho)),
+    ),
+    false,
+  )
+  incluir('Tipo de liquidação', juntarLinhas(linhas, (l) => l.tipoLiquidacaoDesc || l.tipoLiquidacao), liquidacao)
+  incluir(
+    ROTULO_VALOR_INTEGRAR[tipoAcao] || 'Valor a integrar',
+    juntarLinhas(linhas, (l) => textoMonetario(l.valorIntegrar)),
+    false,
+  )
+  incluir(
+    'Anexos da linha',
+    juntarLinhas(linhas, (l) => (Array.isArray(l.arquivos) && l.arquivos.length ? valorTexto(l.arquivos) : null)),
+    false,
+  )
+  return campos
+}
+
+// Fornecedor da interação — a tela mostra o da solicitação de fornecimento
+// (`nomeFornecedor`, confirmado ao vivo em 2026-12-09); sem solicitação, cai
+// no recebimento da linha e, por fim, no fornecedor do contrato.
+function fornecedorInteracao(raw, fornecedorContrato) {
+  const sf = raw && raw.solicitacaoFornecimento
+  const candidatos = [
+    sf && sf.nomeFornecedor,
+    sf && sf.fornecedor && sf.fornecedor.pessoa && sf.fornecedor.pessoa.nome,
+    raw && raw.fornecedor ? valorTexto(raw.fornecedor) : null,
+    ...linhasDesdobramento(raw).map((l) => l.recebimento && l.recebimento.nomeFornecedor),
+    fornecedorContrato,
+  ]
+  const nome = candidatos.find((v) => typeof v === 'string' && v.trim())
+  return nome ? nome.trim() : ''
 }
 
 // Campo "solicitacaoFornecimento" de uma interação contábil — pedido do
