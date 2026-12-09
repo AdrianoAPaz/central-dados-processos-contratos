@@ -749,7 +749,7 @@ function tamanhoArquivo(bytes) {
 // em 2026-10-30): sequencial, tipo da ata, texto (HTML do editor) e arquivos;
 // a sessão vem aninhada com membros e andamento, que ficam de fora daqui (o
 // documento de sessões os mostra).
-function camposAtaSessao(raw, p) {
+function camposAtaSessao(raw, _p) {
   const sessao = raw && raw.sessaoJulgamento && typeof raw.sessaoJulgamento === 'object' ? raw.sessaoJulgamento : {}
   const tipoSessao = rotuloCadastro(sessao.tipoSessaoJulgamento)
   const arquivos = (Array.isArray(raw && raw.arquivos) ? raw.arquivos : [])
