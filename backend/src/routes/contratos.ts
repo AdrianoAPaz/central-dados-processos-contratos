@@ -466,7 +466,9 @@ function valorCelula(v: unknown): string | number {
     if (!Number.isNaN(d.getTime())) return formatarDataBr(d);
   }
   if (typeof v === 'number' || typeof v === 'string') return v;
-  if (typeof v === 'boolean') return String(v);
+  // Mesmo rótulo da extensão (campos-relatorio-processo.js): relatório é lido
+  // por gente, não por código — "Sim/Não" em vez de "true/false".
+  if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
   if (Array.isArray(v)) return v.map((item) => valorCelula(item)).join(', ');
   if (typeof v === 'object') {
     const obj = v as Record<string, unknown>;
