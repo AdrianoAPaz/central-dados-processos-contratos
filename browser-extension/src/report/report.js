@@ -259,7 +259,10 @@ async function carregar() {
 
   // Interações contábeis (empenhar/liquidar/pagar) vinculadas ao contrato —
   // mesmo estilo de seção das solicitações de fornecimento.
-  const secoesInteracoes = montarSecoesInteracoesContabilidade(contrato.interacoesContabilidade)
+  const secoesInteracoes = montarSecoesInteracoesContabilidade(
+    contrato.interacoesContabilidade,
+    contrato.fornecedor && contrato.fornecedor.pessoa && contrato.fornecedor.pessoa.nome,
+  )
   if (secoesInteracoes.length) {
     const container = document.getElementById('interacoesContabilidade')
     const titulo = document.createElement('h2')

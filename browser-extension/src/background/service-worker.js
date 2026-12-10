@@ -730,14 +730,38 @@ async function buscarSolicitacoesFornecimento(contratoId) {
 // específico, mas é o mesmo formato mínimo que o Betha já aceitou pro
 // lookup irmão); ordena pela mais recente primeiro, mesmo critério das
 // solicitações.
+//
+// A listagem não traz tudo o que a tela "Editando dados para interações"
+// mostra: faltam `observacao`, `entidadeEmpenho` e, em cada rateio do
+// `desdobramento`, `recebimento` (o "Nº do recebimento") e
+// `descricaoDesdobramento`. Só o GET individual
+// contratacoes/{id}/interacaocontabil/{interacaoId} (o mesmo que a tela usa,
+// confirmado ao vivo em 2026-12-09) traz esses campos — completa cada
+// registro com ele. Sequencial pra não rajar a API; detalhe que falhar mantém
+// o registro da listagem.
 async function buscarInteracoesContabilidade(contratoId) {
   const caminho = `${ENDPOINT_CONTRATACOES}/${limparId(contratoId)}/interacaocontabil/integracao-filtros`
-  return postLookupBetha(caminho, {
+  const interacoes = await postLookupBetha(caminho, {
     filter: '',
     ambienteContratacao: AMBIENTE_CONTRATACAO_TODAS,
     total: false,
     sort: 'dataReferencia desc, sequencial desc',
   })
+  const completas = []
+  for (const interacao of interacoes) {
+    let detalhe = null
+    if (interacao && interacao.id != null) {
+      try {
+        detalhe = await buscarItemDeSubrecurso(
+          `${ENDPOINT_CONTRATACOES}/${limparId(contratoId)}/interacaocontabil/${limparId(interacao.id)}`,
+        )
+      } catch {
+        detalhe = null
+      }
+    }
+    completas.push(detalhe && typeof detalhe === 'object' ? { ...interacao, ...detalhe } : interacao)
+  }
+  return completas
 }
 
 // Sequencial da contratação a partir do id interno (`contratacao.id`) que vem
