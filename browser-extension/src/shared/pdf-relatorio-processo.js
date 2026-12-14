@@ -141,10 +141,20 @@ function gerarPdfParticipante(documento) {
 export function gerarPdfAta(ata) {
   const { doc, cursor: inicio } = novoDocumento(ata.titulo)
   let cursor = desenharTabelaCampos(doc, inicio, ata.campos)
+  // Aba "Dados adicionais" do cadastro da ata (Licitacon/TCE-RS…).
+  for (const bloco of ata.dadosAdicionais || []) {
+    cursor = desenharTitulo(doc, cursor, bloco.titulo)
+    cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
+  }
   if (ata.itens.linhas.length) {
     cursor = desenharTitulo(doc, cursor, `Itens da ata (${ata.itens.linhas.length})`)
     cursor = desenharTabelaDinamica(doc, cursor, ata.itens)
     cursor = desenharAvisoOmitidas(doc, cursor, ata.itens.omitidas)
+  }
+  // Aba "Entidades" da edição de cada item.
+  if (ata.entidadesItens && ata.entidadesItens.linhas.length) {
+    cursor = desenharTitulo(doc, cursor, 'Entidades participantes por item')
+    cursor = desenharTabelaDinamica(doc, cursor, ata.entidadesItens)
   }
   desenharTabelaAnexados(doc, cursor, ata.tabelaAnexados)
   return finalizarDocumento(doc)
@@ -160,6 +170,10 @@ function gerarPdfOcorrenciaAta(titulo, bloco) {
   const { doc, cursor: inicio } = novoDocumento(titulo)
   let cursor = desenharTitulo(doc, inicio, bloco.titulo)
   cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
+  for (const adicional of bloco.dadosAdicionais || []) {
+    cursor = desenharTitulo(doc, cursor, adicional.titulo)
+    cursor = desenharTabelaCampos(doc, cursor, adicional.campos)
+  }
   cursor = desenharTitulo(doc, cursor, `Itens da ocorrência (${bloco.itens.linhas.length})`)
   if (bloco.itens.linhas.length) desenharTabelaDinamica(doc, cursor, bloco.itens)
   else desenharAviso(doc, cursor, 'Nenhum item vinculado a esta ocorrência')
