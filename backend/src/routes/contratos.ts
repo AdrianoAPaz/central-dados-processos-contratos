@@ -321,7 +321,14 @@ const ROTULOS_ENUM: Record<string, string> = {
   LICITACAO: 'Licitação',
   QUANTIDADE: 'Quantidade',
   VALOR: 'Valor',
+  SOLICITACAO_FORNECIMENTO: 'Solicitação de fornecimento',
+  ORDINARIO: 'Ordinário',
 };
+
+// Campos que vêm como código no registro e a tela mostra por extenso
+// ("QUANTIDADE" -> "Quantidade", "N" -> "Não"). Mesmas chaves da extensão.
+const CHAVES_ENUM = new Set(['origem', 'tipoEmpenho', 'tipoControleSaldo']);
+const CHAVES_SIM_NAO = new Set(['referenciaAditivo']);
 
 function rotuloEnum(v: unknown): string | null {
   if (typeof v !== 'string' || !v.trim()) return null;
@@ -344,6 +351,77 @@ function textoFundamentoLegal(v: unknown): string | null {
     f.inciso ? String(f.inciso) : '',
   ].filter(Boolean);
   return partes.length ? partes.join(', ') : null;
+}
+
+export function formatarCpfCnpj(valor: unknown): string | null {
+  const d = String(valor ?? '').replace(/\D/g, '');
+  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  return valor != null && valor !== '' ? String(valor) : null;
+}
+
+function texto(valor: unknown): string | null {
+  return valor != null && valor !== '' ? String(valor) : null;
+}
+
+function listaDe(valor: unknown): Obj[] {
+  return Array.isArray(valor) ? valor.map(obj) : [];
+}
+
+// Texto de um campo como a tela mostra (cadastro pela descrição, data em
+// dd/mm/aaaa…) — o mesmo valorCelula das planilhas dinâmicas.
+function textoCelula(v: unknown): string | null {
+  const t = valorCelula(v);
+  return t === '' ? null : String(t);
+}
+
+function numeroOuNulo(v: unknown): number | null {
+  return v != null && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : null;
+}
+
+// "Nº e ano da ata de RP" da tela (616/2026). A ata do contrato
+// (`ataRegistroPrecoContratoBO`) traz `numeroAta` e as datas, sem o ano solto:
+// o ano sai da data da ata. Mesma lógica de textoAtaContrato na extensão
+// (browser-extension/src/shared/campos-relatorio.js).
+function textoAtaContrato(ata: unknown): string | null {
+  const a = obj(ata);
+  if (a.numeroAta == null) return null;
+  const data = a.dataAta ?? a.dataAssinatura;
+  const ano = a.ano ?? a.anoAta ?? (typeof data === 'string' && /^\d{4}/.test(data) ? data.slice(0, 4) : null);
+  return ano != null ? `${String(a.numeroAta)}/${String(ano)}` : String(a.numeroAta);
+}
+
+// "Envolve contratação para" (Saúde, Educação, Covid): só os marcados.
+function textoDestinatarios(c: Obj): string | null {
+  const marcados = [
+    c.destinatarioSaude ? 'Saúde' : '',
+    c.destinatarioEducacao ? 'Educação' : '',
+    c.destinatarioCovid ? 'Covid-19' : '',
+  ].filter(Boolean);
+  return marcados.length ? marcados.join(', ') : null;
+}
+
+// "Organograma(s) autorizado(s)" como na tela: "10.001.00001 - SECRETARIA…".
+// Só vem no GET contratacoes/{id}; a extensão completa o contrato com ele.
+function textoOrganogramasAutorizados(lista: unknown): string | null {
+  if (!Array.isArray(lista)) return null;
+  const textos = lista
+    .map((item) => {
+      const org = obj(item).organograma != null ? obj(obj(item).organograma) : obj(item);
+      const codigo = org.numeroFormatado ?? org.numero;
+      return codigo != null && org.descricao != null
+        ? `${String(codigo)} - ${String(org.descricao)}`
+        : textoCelula(item);
+    })
+    .filter((t): t is string => Boolean(t));
+  return textos.length ? textos.join('; ') : null;
+}
+
+// Campo de escolha da aba "Dados adicionais" (garantia, subcontratação…):
+// pode vir booleano, enum ou cadastro.
+function textoOpcao(valor: unknown): string | null {
+  if (typeof valor === 'string' && /^[A-Z0-9_]+$/.test(valor.trim())) return rotuloEnum(valor);
+  return textoCelula(valor);
 }
 
 type ContratoRelatorio = NonNullable<Awaited<ReturnType<typeof buscarContrato>>>;
@@ -385,12 +463,14 @@ const CAMPOS_RELATORIO: Array<{ label: string; valor: (c: ContratoRelatorio) => 
   { label: 'Situação', valor: (c) => c.situacaoDesc },
   { label: 'Objeto', valor: (c) => c.objeto },
   { label: 'Fornecedor', valor: (c) => c.fornecedorNome },
-  { label: 'CPF/CNPJ do fornecedor', valor: (c) => c.fornecedorCpfCnpj },
+  { label: 'CPF/CNPJ do fornecedor', valor: (c) => formatarCpfCnpj(c.fornecedorCpfCnpj) },
   { label: 'Entidade', valor: (c) => c.entidadeNome },
-  { label: 'CNPJ da entidade', valor: (c) => c.entidadeCnpj },
+  { label: 'CNPJ da entidade', valor: (c) => formatarCpfCnpj(c.entidadeCnpj) },
   { label: 'Origem', valor: (c) => (obj(c.dadosBrutos).origemDesc as string) ?? rotuloEnum(obj(c.dadosBrutos).origem) },
   { label: 'Entidade origem do processo', valor: (c) => entidadeOrigemProcesso(c) },
   { label: 'Processo administrativo', valor: (c) => (c.processoNumero != null ? `${c.processoNumero}/${c.processoAno ?? ''}` : null) },
+  { label: 'Nº e ano da ata de RP', valor: (c) => textoAtaContrato(obj(c.dadosBrutos).ataRegistroPrecoContratoBO) },
+  { label: 'Contrato multientidade', valor: (c) => simNao(obj(c.dadosBrutos).contratoUnico) },
   {
     label: 'Forma de contratação',
     valor: (c) => rotuloEnum(obj(c.dadosBrutos).formaContratacao ?? origemProcessoBruto(c).tipoContratacao),
@@ -411,14 +491,44 @@ const CAMPOS_RELATORIO: Array<{ label: string; valor: (c: ContratoRelatorio) => 
       return ((t.descricao ?? t.tipoDescricao) as string) ?? null;
     },
   },
+  { label: 'Convênio', valor: (c) => textoCelula(obj(c.dadosBrutos).numeroConvenio) },
   { label: 'Controlar saldo por', valor: (c) => rotuloEnum(obj(c.dadosBrutos).tipoControleSaldo) },
   { label: 'Controlar itens por organograma', valor: (c) => simNao(obj(c.dadosBrutos).controlaSaldoOrganograma) },
   { label: 'Orçamento sigiloso', valor: (c) => simNao(obj(c.dadosBrutos).orcamentoSigiloso) },
+  {
+    label: 'Controlar saldo por aditivo de prazo e acréscimo',
+    valor: (c) => simNao(obj(c.dadosBrutos).controlarSaldoIndividualAditivos),
+  },
+  { label: 'Itens com valor unitário zerado', valor: (c) => simNao(obj(c.dadosBrutos).habilitaItensValorUnitarioZerado) },
+  { label: 'Envolve contratação para', valor: (c) => textoDestinatarios(obj(c.dadosBrutos)) },
   { label: 'Data de assinatura', valor: (c) => formatarData(c.dataAssinatura) },
   { label: 'Início da vigência', valor: (c) => formatarData(c.dataInicioVigencia) },
   { label: 'Fim da vigência', valor: (c) => formatarData(c.dataFimVigencia) },
   { label: 'Quantidade de dias', valor: (c) => quantidadeDeDias(c) },
   { label: 'Vigência por prazo indeterminado', valor: (c) => simNao(obj(c.dadosBrutos).vigenciaIndeterminada) },
+  { label: 'Nova data de vigência', valor: (c) => textoCelula(obj(c.dadosBrutos).dataNovaVigenciaFinal) },
+  {
+    label: 'Organograma(s) autorizado(s)',
+    valor: (c) => textoOrganogramasAutorizados(obj(c.dadosBrutos).organogramasAutorizados),
+  },
+  // Aba "Dados adicionais" do cadastro da contratação (mesmos nomes da tela).
+  { label: 'Categoria do processo', valor: (c) => rotuloEnum(obj(c.dadosBrutos).categoriaProcesso) },
+  { label: 'Número de parcelas', valor: (c) => numeroOuNulo(obj(c.dadosBrutos).numeroParcela) },
+  { label: 'Valor da parcela (R$)', valor: (c) => numeroOuNulo(obj(c.dadosBrutos).valorParcela) },
+  { label: 'Prazo de entrega/execução', valor: (c) => textoCelula(obj(c.dadosBrutos).prazoEntrega) },
+  { label: 'Condição de pagamento', valor: (c) => textoCelula(obj(c.dadosBrutos).formaPagamento) },
+  { label: 'Fornecimento imediato', valor: (c) => textoOpcao(obj(c.dadosBrutos).fornecimentoImediato) },
+  { label: 'Multa rescisória (R$)', valor: (c) => numeroOuNulo(obj(c.dadosBrutos).multaRescisoria) },
+  { label: 'Multa por inadimplência (R$)', valor: (c) => numeroOuNulo(obj(c.dadosBrutos).multaInadimplencia) },
+  { label: 'Tipo de garantia', valor: (c) => textoOpcao(obj(c.dadosBrutos).tipoGarantia) },
+  { label: 'Previsão de subcontratação', valor: (c) => textoOpcao(obj(c.dadosBrutos).previsaoSubcontratacao) },
+  { label: 'Previsão de cessão contratual', valor: (c) => textoOpcao(obj(c.dadosBrutos).previsaoCessaoContratual) },
+  { label: 'Observações', valor: (c) => textoCelula(obj(c.dadosBrutos).observacao) },
+  {
+    label: 'Nº sequencial da contratação no PNCP',
+    valor: (c) => textoCelula(obj(c.dadosBrutos).numeroSequencialContratacaoPncp),
+  },
+  { label: 'Ano da contratação no PNCP', valor: (c) => textoCelula(obj(c.dadosBrutos).anoContratacaoPncp) },
   { label: 'Valor original (R$)', valor: (c) => (c.valorOriginal != null ? Number(c.valorOriginal) : null) },
   { label: 'Valor de aditivos (R$)', valor: (c) => (c.valorAditivos != null ? Number(c.valorAditivos) : null) },
   { label: 'Valor de solicitações de fornecimento (R$)', valor: (c) => (c.valorSolFornec != null ? Number(c.valorSolFornec) : null) },
@@ -432,6 +542,8 @@ const CAMPOS_RELATORIO: Array<{ label: string; valor: (c: ContratoRelatorio) => 
   { label: 'Quantidade de itens', valor: (c) => c.itens.length },
   { label: 'Quantidade de aditivos', valor: (c) => c.aditivos.length },
   { label: 'Quantidade de apostilamentos', valor: (c) => c.apostilamentos.length },
+  { label: 'Quantidade de rescisões', valor: (c) => listaDe(obj(c.dadosBrutos).rescisoes).length },
+  { label: 'Quantidade de suspensões', valor: (c) => listaDe(obj(c.dadosBrutos).suspensoes).length },
 ];
 
 // Datas SEMPRE em dd/mm/aaaa neste relatório — nunca ISO (aaaa-mm-dd).
@@ -539,20 +651,43 @@ function valorNumeroDespesa(valor: unknown): string {
   return lista
     .map((item) => {
       const despesa = item != null && typeof item === 'object' ? (item as Record<string, unknown>).despesa : null;
-      return despesa != null && typeof despesa === 'object' ? (despesa as Record<string, unknown>).numero : null;
+      if (despesa == null || typeof despesa !== 'object') return null;
+      const d = despesa as Record<string, unknown>;
+      return d.numero ?? d.numeroDespesa;
     })
     .filter((v) => v != null)
     .join(', ');
 }
 
-// Recurso da despesa (ex.: "1.500.1001.0500") — `despesa.recurso`, injetado
-// pela extensão junto com `despesa.numero`; em branco quando não veio.
+// Descrição e máscara da despesa, como na grade da tela "Editando dados para
+// interações" ("Manutenção - Desenvolvimento Econômico -
+// 10.002.23.691.0102.2554.3.3.90.30.00"). Mesma lógica da extensão.
+function valorDescricaoDespesa(valor: unknown): string {
+  const lista = Array.isArray(valor) ? valor : [valor];
+  return lista
+    .map((item) => {
+      const d = obj(obj(item).despesa);
+      return [d.descricao, d.mascaraFormatada].filter((v) => v != null && v !== '').map(String).join(' - ');
+    })
+    .filter(Boolean)
+    .join(', ');
+}
+
+// Recurso da despesa (ex.: "1.500.1001.0500 - MDE") — `despesa.recurso`,
+// injetado pela extensão junto com `despesa.numero`, ou o
+// `despesa.recursoContabil` do detalhe; a descrição vem do recursoContabil
+// quando houver. Em branco quando não veio nenhum dos dois.
 function valorRecursoDespesa(valor: unknown): string {
   const lista = Array.isArray(valor) ? valor : [valor];
   return lista
     .map((item) => {
       const despesa = item != null && typeof item === 'object' ? (item as Record<string, unknown>).despesa : null;
-      return despesa != null && typeof despesa === 'object' ? (despesa as Record<string, unknown>).recurso : null;
+      if (despesa == null || typeof despesa !== 'object') return null;
+      const d = despesa as Record<string, unknown>;
+      const rc = d.recursoContabil != null && typeof d.recursoContabil === 'object' ? obj(d.recursoContabil) : null;
+      const numero = d.recurso ?? (rc ? (rc.numeroFormatado ?? rc.numero) : null);
+      if (numero == null) return null;
+      return rc && rc.descricao != null ? `${String(numero)} - ${String(rc.descricao)}` : String(numero);
     })
     .filter((v) => v != null)
     .join(', ');
@@ -714,6 +849,22 @@ function nomeVeiculo(item: unknown): string | number {
   return nome != null ? String(nome) : valorCelula(item);
 }
 
+// Campo "aditivo" da solicitação de fornecimento: o Betha devolve só
+// `{ arquivos: [], id }`; a extensão completa com o aditivo da listagem de
+// alterações. Ex.: "4 (Renovação Contratual) - 27/11/2025 - R$ 50.510,16".
+// Sem sequencial (aditivo não resolvido) cai no valorCelula (JSON cru). Mesma
+// lógica de valorAditivo na extensão.
+function valorAditivo(valor: Obj): string | number {
+  if (valor.sequencial == null) return valorCelula(valor);
+  const tipo = obj(valor.tipoAditivo).descricao;
+  const dataBruta = valor.dataAditivoFonte ?? valor.dataAssinatura ?? valor.dataAditivo;
+  const data = typeof dataBruta === 'string' ? valorCelula(dataBruta) : '';
+  const montante = textoMonetario(valor.valorAditivo ?? valor.valor);
+  return [tipo != null ? `${String(valor.sequencial)} (${String(tipo)})` : String(valor.sequencial), data, montante]
+    .filter(Boolean)
+    .join(' - ');
+}
+
 // Entidade (`entidade`, `entidadeContrato`, `entidadeParticipante`…) — o
 // Betha costuma devolver só `{ id }`, mas o cadastro completo, com `nome`,
 // aparece em outro ponto do mesmo registro. `indexarEntidades` varre o
@@ -760,6 +911,13 @@ export type ContextoCelula = { entidades?: Map<string, string> };
 // `contexto.entidades` vem de indexarEntidades (opcional — sem ele, entidade
 // só com id fica como JSON cru).
 export function valorCelulaDinamica(chave: string, valor: unknown, contexto: ContextoCelula = {}): string | number {
+  if (CHAVES_ENUM.has(chave) && typeof valor === 'string' && /^[A-Z][A-Z0-9_]*$/.test(valor)) {
+    return rotuloEnum(valor) ?? valor;
+  }
+  if (CHAVES_SIM_NAO.has(chave) && (valor === 'S' || valor === 'N')) return valor === 'S' ? 'Sim' : 'Não';
+  if (chave === 'aditivo' && valor != null && typeof valor === 'object' && !Array.isArray(valor)) {
+    return valorAditivo(valor as Obj);
+  }
   if (ehChaveEntidade(chave) && valor != null && typeof valor === 'object' && !Array.isArray(valor)) {
     const nome = nomeEntidade(valor as Record<string, unknown>, contexto.entidades);
     if (nome != null) return nome;
@@ -842,7 +1000,66 @@ function formatarPeriodoResponsavel(inicioIso?: string, fimIso?: string): string
 // Aditivo") — mesma lógica do lado da extensão de navegador
 // (browser-extension/src/shared/campos-relatorio.js), pra manter os dois
 // relatórios consistentes.
+// Rótulos das telas do Contratos (conferidas no contrato 718/2026,
+// 2026-12-14) pras chaves cruas que os documentos mostram por inteiro —
+// publicação, texto, solicitação de fornecimento, interação contábil. Mesmo
+// mapa de ROTULOS_CAMPOS na extensão.
+const ROTULOS_CAMPOS: Record<string, string> = {
+  // Publicação
+  dataPublicacao: 'Data',
+  fonteDivulgacao: 'Meio de divulgação',
+  veiculoPublicacao: 'Veículo de publicação',
+  nroPublicacao: 'Número',
+  tipoPublicacaoContrato: 'Tipo',
+  campoAdicional: 'Dados adicionais',
+  // Texto
+  titulo: 'Título',
+  referencia: 'Referência (código)',
+  referenciaDesc: 'Referência',
+  modeloDocumento: 'Modelo',
+  conteudo: 'Conteúdo',
+  // Solicitação de fornecimento
+  numeroAno: 'Nº e ano da solicitação',
+  dataSolicitacao: 'Data da solicitação',
+  entidadeContrato: 'Entidade gestora',
+  nomeSolicitante: 'Solicitante',
+  nomeFornecedor: 'Nome do fornecedor',
+  localEntrega: 'Local da entrega',
+  prazoEntrega: 'Prazo de entrega',
+  referenciaAditivo: 'Referente a aditivo?',
+  objetoContratacao: 'Objeto da contratação',
+  tipoObjeto: 'Tipo de objeto',
+  tipoControleSaldo: 'Controlar saldo por',
+  qtdTotalSolFornec: 'Quantidade total solicitada',
+  vlTotalSolFornec: 'Valor total da solicitação',
+  vlTotalRecebimento: 'Valor total recebido',
+  vlTotalAnulacaoRecebimento: 'Valor total de anulações de recebimento',
+  vlTotalAnulacaoSoLFornecimento: 'Valor total de anulações da solicitação',
+  utilizaAutorizacaoSolicitacao: 'Utiliza autorização da solicitação',
+  hasInteracao: 'Possui interação contábil',
+  repactuacao: 'Repactuação',
+  numeroAnoInteracao: 'Nº e ano na interação',
+  // Interação contábil
+  dataReferencia: 'Data de referência',
+  tipoAcao: 'Tipo de ação (código)',
+  tipoAcaoDesc: 'Tipo de ação',
+  tipoEmpenho: 'Tipo do empenho',
+  entidadeEmpenho: 'Entidade do empenho',
+  valorTotalIntegrar: 'Valor total a integrar',
+  solicitacaoFornecimento: 'Solicitação de fornecimento',
+  // Comuns
+  contratacao: 'Contratação',
+  numero: 'Número',
+  situacao: 'Situação (código)',
+  situacaoDesc: 'Situação',
+  observacao: 'Observação',
+  arquivos: 'Anexos',
+  ano: 'Ano',
+  id: 'Id',
+};
+
 export function formatarChave(chave: string): string {
+  if (Object.prototype.hasOwnProperty.call(ROTULOS_CAMPOS, chave)) return ROTULOS_CAMPOS[chave];
   return chave.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 }
 
@@ -869,7 +1086,17 @@ function extrairUnidade(raw: Record<string, unknown>): unknown {
     : undefined
 }
 
-const CAMPOS_ITEM: Array<{ header: string; key: string; chaves: string[]; extrair?: (raw: Record<string, unknown>) => unknown; moeda?: boolean }> = [
+type CampoItem = {
+  header: string;
+  key: string;
+  chaves: string[];
+  extrair?: (raw: Record<string, unknown>) => unknown;
+  moeda?: boolean;
+  // Coluna que só sai quando algum item traz valor (Marca, Lote, Saldo).
+  opcional?: boolean;
+};
+
+const CAMPOS_ITEM: CampoItem[] = [
   { header: 'Nº do item', key: 'numero', chaves: ['numero', 'numeroItem', 'item', 'ordem'] },
   { header: 'Descrição', key: 'descricao', chaves: ['material', 'especificacao', 'descricaoItem', 'descricao'] },
   {
@@ -878,7 +1105,13 @@ const CAMPOS_ITEM: Array<{ header: string; key: string; chaves: string[]; extrai
     chaves: ['unidade', 'unidade_medida', 'undMedida'],
     extrair: extrairUnidade,
   },
+  // Colunas da tela "Listando itens do contrato" — mesmas da extensão
+  // (CAMPOS_ITEM em campos-relatorio.js). O item do contrato traz
+  // `descricaoLote` ("Lote 1") e `saldoItemContrato` (contrato 718/2026).
+  { header: 'Marca', key: 'marca', chaves: ['marca'], opcional: true },
+  { header: 'Lote', key: 'lote', chaves: ['descricaoLote', 'lote', 'numeroLote'], opcional: true },
   { header: 'Quantidade', key: 'quantidade', chaves: ['qtdItem', 'quantidade', 'qtde', 'qtd'] },
+  { header: 'Saldo (QTD)', key: 'saldo', chaves: ['saldoItemContrato'], opcional: true },
   {
     header: 'Valor unitário (R$)',
     key: 'valorUnitario',
@@ -913,15 +1146,23 @@ function preencherPlanilhaItens(
   colunaFixa: { header: string; key: string; width: number } | null,
   linhas: Array<{ __fixo: string; raw: Record<string, unknown> }>,
 ) {
+  const campos = CAMPOS_ITEM.filter(
+    (campo) =>
+      !campo.opcional ||
+      linhas.some((linha) => {
+        const bruto = extrairCampoItem(linha.raw, campo);
+        return bruto != null && valorCelula(bruto) !== '';
+      }),
+  );
   planilha.columns = [
     ...(colunaFixa ? [colunaFixa] : []),
-    ...CAMPOS_ITEM.map((c) => ({ header: c.header, key: c.key, width: 22 })),
+    ...campos.map((c) => ({ header: c.header, key: c.key, width: 22 })),
   ];
   planilha.getRow(1).font = { bold: true };
 
   for (const linha of linhas) {
     const registro: Record<string, unknown> = colunaFixa ? { [colunaFixa.key]: linha.__fixo } : {};
-    for (const campo of CAMPOS_ITEM) {
+    for (const campo of campos) {
       const bruto = extrairCampoItem(linha.raw, campo);
       registro[campo.key] = campo.moeda && bruto != null ? Number(bruto) : valorCelula(bruto);
     }
@@ -987,6 +1228,172 @@ function preencherPlanilhaResponsaveis(planilha: ExcelJS.Worksheet, responsaveis
   }
 }
 
+type Tabela = { colunas: string[]; linhas: Array<Array<string | number>> };
+
+const TABELA_VAZIA: Tabela = { colunas: [], linhas: [] };
+
+// Aba com uma tabela simples (cabeçalho + linhas). Tabela sem linhas não cria
+// aba — mesmo princípio do PDF, que só desenha a tabela quando há registro.
+function adicionarPlanilhaTabela(workbook: ExcelJS.Workbook, nome: string, tabela: Tabela): void {
+  if (!tabela.linhas.length) return;
+  const planilha = workbook.addWorksheet(nome.slice(0, 31));
+  planilha.columns = tabela.colunas.map((header, i) => ({ header, key: `c${i}`, width: i === 1 ? 48 : 24 }));
+  planilha.getRow(1).font = { bold: true };
+  for (const linha of tabela.linhas) planilha.addRow(linha);
+}
+
+// "2026-10-29 11:10:42.363" (horário local do Betha, sem fuso) -> "29/10/2026
+// 11:10:42", sem converter. Mesma lógica de formatarDataHora na extensão.
+function formatarDataHora(v: unknown): string {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}:\d{2})/.exec(v) : null;
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : v != null && v !== '' ? String(v) : '';
+}
+
+// Histórico de um registro (tela "Histórico" do Betha): quem registrou cada
+// mudança de situação e quando, do mais antigo pro mais novo. Solicitação de
+// fornecimento: `dataHoraCriacao`/`observacao`; interação contábil:
+// `dhHistorico`/`informacao`. Mesma tabela de montarTabelaHistorico na extensão.
+function tabelaHistorico(historico: unknown): Tabela {
+  const registros = listaDe(historico);
+  if (!registros.length) return TABELA_VAZIA;
+  const dataHora = (h: Obj) => String(h.dataHoraCriacao ?? h.dhHistorico ?? '');
+  return {
+    colunas: ['Registrado por', 'Data/hora', 'Situação', 'Observação'],
+    linhas: [...registros]
+      .sort((a, b) => dataHora(a).localeCompare(dataHora(b)))
+      .map((h) => {
+        const usuario = obj(h.usuario);
+        return [
+          String(usuario.nome ?? usuario.id ?? ''),
+          formatarDataHora(dataHora(h)),
+          valorCelula(h.situacaoDesc ?? h.situacao),
+          valorCelula(h.observacao ?? h.informacao),
+        ];
+      }),
+  };
+}
+
+// Quem anexou cada arquivo e quando — o "Detalhes do anexo" do Betha, que vem
+// em cada item de `arquivos` (`usuarioCriacao`, `dhCriacao`). Mesma tabela de
+// montarTabelaHistoricoAnexos na extensão.
+function tabelaAnexos(arquivos: unknown): Tabela {
+  const linhas = listaDe(arquivos)
+    .filter((a) => a.usuarioCriacao != null || a.dhCriacao != null)
+    .map((a) => [valorCelula(a.nome), String(a.usuarioCriacao ?? ''), formatarDataHora(a.dhCriacao)]);
+  return linhas.length ? { colunas: ['Arquivo', 'Anexado por', 'Data/hora'], linhas } : TABELA_VAZIA;
+}
+
+// Despesa como a tela mostra: "Desp. 918 Manutenção - Desenvolvimento
+// Econômico - 10.002.23.691.0102.2554.3.3.90.30.00 / 1.759.0000.2117 - Fundo
+// Municipal de Desenvolvimento". Sem nada disso, cai no valorCelula (JSON cru).
+// Mesma lógica de textoDespesa na extensão.
+function textoDespesa(valor: unknown): string | number {
+  if (valor == null || typeof valor !== 'object') return valorCelula(valor);
+  const d = valor as Obj;
+  const numero = d.numeroDespesa ?? d.numero;
+  const principal = [numero != null ? `Desp. ${String(numero)}` : '', texto(d.descricao) ?? ''].filter(Boolean).join(' ');
+  const comMascara = [principal, texto(d.mascaraFormatada) ?? ''].filter(Boolean).join(' - ');
+  const r = obj(d.recursoContabil);
+  const recurso = [texto(r.numeroFormatado ?? r.numero) ?? '', texto(r.descricao) ?? ''].filter(Boolean).join(' - ');
+  const resultado = recurso ? `${comMascara} / ${recurso}` : comMascara;
+  return resultado || valorCelula(valor);
+}
+
+function exercicioDespesa(raw: Obj): string {
+  const p = obj(raw.parametroExercicio ?? obj(raw.despesa).paramExerc);
+  return p.exercicio != null ? String(p.exercicio) : '';
+}
+
+function valorMoeda(v: unknown): number | string {
+  return numeroOuNulo(v) ?? '';
+}
+
+// Grade "Despesas" da tela (contrato e solicitação de fornecimento).
+function tabelaDespesas(despesas: unknown): Tabela {
+  const registros = listaDe(despesas);
+  if (!registros.length) return TABELA_VAZIA;
+  return {
+    colunas: ['Exercício', 'Despesa', 'Distribuição (R$)', 'Valor estimado (R$)', 'Saldo despesa (R$)'],
+    linhas: registros.map((raw) => [
+      exercicioDespesa(raw),
+      textoDespesa(raw.despesa),
+      valorMoeda(raw.valorDistribuidoDespesas),
+      valorMoeda(raw.valorEstimado),
+      valorMoeda(raw.saldoDespesa),
+    ]),
+  };
+}
+
+// "Dados adicionais" (`camposAdicionais`, como a extensão manda — ver
+// normalizarCamposAdicionais no service worker): [{ descricao, grupos: [{
+// titulo, campos: [{ titulo, formato, valor, opcoes }] }] }]. Uma linha por
+// campo preenchido, valor como a tela mostra — mesma regra de
+// valorCampoAdicional na extensão (campos-relatorio.js). Usado pelo contrato,
+// pela solicitação de fornecimento e pelo processo (processos.ts).
+function valorCampoAdicional(campo: Obj): string {
+  const valor = campo.valor;
+  if (valor == null || valor === '') return '';
+  if (Array.isArray(campo.opcoes)) {
+    const opcoes = listaDe(campo.opcoes);
+    return (Array.isArray(valor) ? valor : [valor])
+      .map((v: unknown) => {
+        const opcao = opcoes.find((o) => String(o.valor) === String(v));
+        if (opcao && opcao.descricao != null) return String(opcao.descricao);
+        if (v === true || v === 'true') return 'Sim';
+        if (v === false || v === 'false') return 'Não';
+        return String(v);
+      })
+      .join(', ');
+  }
+  if (typeof valor === 'object') return String(valorCelula(valor));
+  const textoValor = String(valor);
+  const formato = typeof campo.formato === 'string' ? campo.formato : '';
+  const dataHora = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(textoValor);
+  if (dataHora && /^DATE/i.test(formato)) {
+    return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`;
+  }
+  if (/^(DECIMAL|MONETARIO|MOEDA)/i.test(formato) && !Number.isNaN(Number(textoValor))) {
+    return Number(textoValor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  if (/^(CPF|CNPJ|CPF_CNPJ)$/i.test(formato)) return formatarCpfCnpj(textoValor) ?? textoValor;
+  // SELECT sem lista de opções no registro (TCE do Contratos: "NAO"/"SIM").
+  if (textoValor === 'true' || textoValor === 'SIM') return 'Sim';
+  if (textoValor === 'false' || textoValor === 'NAO') return 'Não';
+  return textoValor;
+}
+
+export function linhasDadosAdicionais(
+  camposAdicionais: unknown,
+): Array<{ configuracao: string; grupo: string; campo: string; valor: string }> {
+  return listaDe(camposAdicionais).flatMap((configuracao) =>
+    listaDe(configuracao.grupos).flatMap((grupo) =>
+      listaDe(grupo.campos)
+        .map((campo) => ({
+          configuracao: texto(configuracao.descricao) ?? '',
+          grupo: texto(grupo.titulo) ?? '',
+          campo: texto(campo.titulo) ?? '',
+          valor: valorCampoAdicional(campo),
+        }))
+        .filter((linha) => linha.valor !== ''),
+    ),
+  );
+}
+
+// Aba "Dados adicionais" (TCE, organograma, PNCP…) — só quando há campo preenchido.
+export function adicionarPlanilhaDadosAdicionais(workbook: ExcelJS.Workbook, camposAdicionais: unknown): void {
+  const adicionais = linhasDadosAdicionais(camposAdicionais);
+  if (!adicionais.length) return;
+  const planilha = workbook.addWorksheet('Dados adicionais');
+  planilha.columns = [
+    { header: 'Configuração', key: 'configuracao', width: 40 },
+    { header: 'Grupo', key: 'grupo', width: 30 },
+    { header: 'Campo', key: 'campo', width: 40 },
+    { header: 'Valor', key: 'valor', width: 40 },
+  ];
+  planilha.getRow(1).font = { bold: true };
+  planilha.addRows(adicionais);
+}
+
 // Um workbook por documento (contrato / aditivo / solicitação de
 // fornecimento) — pedido do usuário: relatórios separados por documento, não
 // um único arquivo juntando tudo (mesmo princípio do relatório em PDF da
@@ -1013,6 +1420,98 @@ function workbookContrato(contrato: NonNullable<Awaited<ReturnType<typeof buscar
     preencherPlanilhaResponsaveis(planilhaResponsaveis, contrato.responsaveis);
   }
 
+  // Campos adicionais do cadastro (organograma, propriedades TCE, PNCP…).
+  adicionarPlanilhaDadosAdicionais(workbook, obj(contrato.dadosBrutos).camposAdicionais);
+  adicionarPlanilhaTabela(workbook, 'Anexos', tabelaAnexos(obj(contrato.dadosBrutos).arquivos));
+
+  return workbook;
+}
+
+// Alteração contratual (aditivo, apostilamento, rescisão, suspensão ou tipo
+// desconhecido): campos que a API devolveu + aba "Itens" + aba "Anexos" (quem
+// anexou cada arquivo). Mesmo documento do PDF da extensão
+// (montarSecoesAlteracao em campos-relatorio.js).
+function workbookAlteracao(raw: Obj, nomeAba: string, itens: Obj[]): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  preencherPlanilhaCamposDinamicos(workbook.addWorksheet(nomeAba), raw);
+  if (itens.length > 0) {
+    preencherPlanilhaItens(
+      workbook.addWorksheet('Itens'),
+      null,
+      itens.map((item, i) => ({ __fixo: String(i + 1), raw: item })),
+    );
+  }
+  adicionarPlanilhaTabela(workbook, 'Anexos', tabelaAnexos(raw.arquivos));
+  return workbook;
+}
+
+// Rescisões, suspensões e alterações de tipo desconhecido vêm só dentro do
+// JSON do contrato (a extensão manda `rescisoes`, `suspensoes` e
+// `outrasAlteracoes`) — sem tabela própria no banco. Ordem cronológica pelo
+// sequencial, igual aos aditivos; título "rescisão 2", "suspensão 1"….
+function alteracoesDoContrato(contrato: ContratoRelatorio, chave: string, rotulo: string) {
+  return listaDe(obj(contrato.dadosBrutos)[chave])
+    .map((raw, indiceOriginal) => ({ raw, indiceOriginal, chave: extrairIdentificadorAditivo(raw) ?? Infinity }))
+    .sort((a, b) => a.chave - b.chave || a.indiceOriginal - b.indiceOriginal)
+    .map(({ raw }, i) => {
+      const { itens, ...demaisCampos } = raw;
+      const identificador = extrairIdentificadorAditivo(raw) ?? i + 1;
+      return {
+        titulo: `${rotulo} ${identificador}`,
+        workbook: () => workbookAlteracao(demaisCampos, rotulo.charAt(0).toUpperCase() + rotulo.slice(1), listaDe(itens)),
+      };
+    });
+}
+
+// Documento "despesas contrato X" — as despesas vinculadas ao contrato (tela
+// "Despesas", contratacoes/{id}/despesas, guardadas em `dadosBrutos.despesas`
+// pela extensão). Uma aba por despesa, com as colunas da tela e a entidade
+// pelo nome; o resto que a API devolver segue como campo genérico. Sem
+// despesa, uma aba com o aviso — sai sempre, como no PDF.
+const CHAVES_DESPESA_TRATADAS = new Set([
+  'contratacao',
+  'despesa',
+  'parametroExercicio',
+  'valorDistribuidoDespesas',
+  'valorEstimado',
+  'saldoDespesa',
+  'entidade',
+  'entidadeParticipante',
+  'dataHoraConsultaSaldoContabil',
+]);
+
+function tituloDespesas(contrato: { numeroFormatado: string | null; sequencial: number }): string {
+  return `despesas ${tituloContrato(contrato)}`;
+}
+
+function workbookDespesas(contrato: ContratoRelatorio): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  const despesas = listaDe(obj(contrato.dadosBrutos).despesas);
+  if (!despesas.length) {
+    preencherPlanilhaCampos(workbook.addWorksheet('Despesas'), [{ campo: 'Despesas', valor: 'Sem despesas vinculadas' }]);
+    return workbook;
+  }
+  const entidades = indexarEntidades(contrato.dadosBrutos);
+  const usados = new Set<string>();
+  despesas.forEach((raw, index) => {
+    const despesa = obj(raw.despesa);
+    let nome = `Despesa ${String(despesa.numeroDespesa ?? raw.numero ?? index + 1)}`.slice(0, 31);
+    if (usados.has(nome)) nome = `Despesa ${index + 1}`;
+    usados.add(nome);
+    const contexto = { entidades };
+    preencherPlanilhaCampos(workbook.addWorksheet(nome), [
+      { campo: 'Exercício', valor: exercicioDespesa(raw) },
+      { campo: 'Despesa', valor: textoDespesa(raw.despesa) },
+      { campo: 'Entidade', valor: raw.entidade != null ? valorCelulaDinamica('entidade', raw.entidade, contexto) : '' },
+      { campo: 'Distribuição (R$)', valor: numeroOuNulo(raw.valorDistribuidoDespesas) },
+      { campo: 'Valor estimado (R$)', valor: numeroOuNulo(raw.valorEstimado) },
+      { campo: 'Saldo despesa (R$)', valor: numeroOuNulo(raw.saldoDespesa) },
+      { campo: 'Consulta do saldo contábil', valor: formatarDataHora(raw.dataHoraConsultaSaldoContabil) },
+      ...Object.entries(raw)
+        .filter(([chave]) => !CHAVES_DESPESA_TRATADAS.has(chave))
+        .map(([chave, valor]) => ({ campo: formatarChave(chave), valor: valorCelulaDinamica(chave, valor, contexto) })),
+    ]);
+  });
   return workbook;
 }
 
@@ -1033,47 +1532,80 @@ function workbookResponsaveis(responsaveis: Array<{ dadosBrutos: unknown }>): Ex
 }
 
 function workbookAditivo(aditivo: NonNullable<Awaited<ReturnType<typeof buscarContrato>>>['aditivos'][number]): ExcelJS.Workbook {
-  const workbook = new ExcelJS.Workbook();
-  const planilha = workbook.addWorksheet('Aditivo');
-  preencherPlanilhaCamposDinamicos(planilha, aditivo.dadosBrutos as Record<string, unknown>);
-
-  if (aditivo.itens.length > 0) {
-    const planilhaItens = workbook.addWorksheet('Itens');
-    preencherPlanilhaItens(
-      planilhaItens,
-      null,
-      aditivo.itens.map((item) => ({ __fixo: String(item.ordem), raw: item.dadosBrutos as Record<string, unknown> })),
-    );
-  }
-
-  return workbook;
+  return workbookAlteracao(
+    obj(aditivo.dadosBrutos),
+    'Aditivo',
+    aditivo.itens.map((item) => obj(item.dadosBrutos)),
+  );
 }
 
 function workbookApostilamento(
   apostilamento: NonNullable<Awaited<ReturnType<typeof buscarContrato>>>['apostilamentos'][number],
 ): ExcelJS.Workbook {
-  const workbook = new ExcelJS.Workbook();
-  const planilha = workbook.addWorksheet('Apostilamento');
   // `itens` (quando o registro trouxer) vira aba própria, como no aditivo; o
   // restante dos campos fica na planilha campo/valor.
-  const { itens, ...demaisCampos } = (apostilamento.dadosBrutos ?? {}) as Record<string, unknown>;
-  preencherPlanilhaCamposDinamicos(planilha, demaisCampos);
-  if (Array.isArray(itens) && itens.length > 0) {
-    preencherPlanilhaItens(
-      workbook.addWorksheet('Itens'),
-      null,
-      (itens as Record<string, unknown>[]).map((raw, i) => ({ __fixo: String(i + 1), raw })),
-    );
-  }
-  return workbook;
+  const { itens, ...demaisCampos } = obj(apostilamento.dadosBrutos);
+  return workbookAlteracao(demaisCampos, 'Apostilamento', listaDe(itens));
 }
 
+// Itens anulados de todas as anulações da solicitação, com o total anulado
+// (mesma tabela de montarTabelaItensAnulados na extensão). Valor total
+// ausente no item é calculado como quantidade × valor unitário.
+function tabelaItensAnulados(anulacoes: Obj[]): Tabela {
+  const campo = (header: string) => CAMPOS_ITEM.find((c) => c.header === header) as CampoItem;
+  const linhas: Array<Array<string | number>> = [];
+  let soma = 0;
+  let temTotal = false;
+  anulacoes.forEach((anulacao, indice) => {
+    const rotulo = String(anulacao.numero ?? anulacao.sequencial ?? indice + 1);
+    for (const item of listaDe(anulacao.itens)) {
+      const quantidade = extrairCampoItem(item, campo('Quantidade'));
+      const unitario = extrairCampoItem(item, campo('Valor unitário (R$)'));
+      let total = numeroOuNulo(extrairCampoItem(item, campo('Valor total (R$)')));
+      const q = numeroOuNulo(quantidade);
+      const u = numeroOuNulo(unitario);
+      if (total == null && q != null && u != null) total = q * u;
+      if (total != null) {
+        soma += total;
+        temTotal = true;
+      }
+      linhas.push([
+        rotulo,
+        valorCelula(extrairCampoItem(item, campo('Nº do item'))),
+        valorCelula(extrairCampoItem(item, campo('Descrição'))),
+        valorCelula(quantidade),
+        u ?? '',
+        total ?? '',
+      ]);
+    }
+  });
+  if (!linhas.length) return TABELA_VAZIA;
+  if (temTotal) linhas.push(['Total anulado', '', '', '', '', soma]);
+  return {
+    colunas: ['Anulação', 'Nº do item', 'Descrição', 'Quantidade', 'Valor unitário (R$)', 'Valor total (R$)'],
+    linhas,
+  };
+}
+
+// Solicitação de fornecimento: os campos que a API devolveu (menos os que
+// viram aba própria) + processo administrativo e ata de RP de origem (os do
+// próprio contrato, que a tela "Editando solicitação de fornecimento" mostra)
+// + abas Itens, Despesas, Dados adicionais, Histórico e uma por anulação.
+// Mesmo documento do PDF da extensão (montarSecoesSolicitacoesFornecimento).
 function workbookSolicitacaoFornecimento(
   solicitacao: NonNullable<Awaited<ReturnType<typeof buscarContrato>>>['solicitacoesFornecimento'][number],
+  contrato: ContratoRelatorio,
 ): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   const planilha = workbook.addWorksheet('Solicitação de Fornecimento');
-  preencherPlanilhaCamposDinamicos(planilha, solicitacao.dadosBrutos as Record<string, unknown>);
+  const raw = obj(solicitacao.dadosBrutos);
+  const { historico, anulacoes, despesas, camposAdicionais, ...demaisCampos } = raw;
+  preencherPlanilhaCamposDinamicos(planilha, demaisCampos);
+  const processo =
+    contrato.processoNumero != null ? `${contrato.processoNumero}/${contrato.processoAno ?? ''}` : null;
+  const ata = textoAtaContrato(obj(contrato.dadosBrutos).ataRegistroPrecoContratoBO);
+  if (processo) planilha.addRow({ campo: 'Processo administrativo', valor: processo });
+  if (ata) planilha.addRow({ campo: 'Ata de RP', valor: ata });
 
   // Itens vinculados à solicitação — aba própria, mesmo princípio de
   // workbookAditivo (aba "Aditivo" + aba "Itens").
@@ -1084,6 +1616,28 @@ function workbookSolicitacaoFornecimento(
       solicitacao.itens.map((item) => ({ __fixo: String(item.ordem), raw: item.dadosBrutos as Record<string, unknown> })),
     );
   }
+  // Aba "Despesas" da solicitação (solicitacoesfornecimento/{id}/despesas).
+  adicionarPlanilhaTabela(workbook, 'Despesas', tabelaDespesas(despesas));
+  adicionarPlanilhaDadosAdicionais(workbook, camposAdicionais);
+  adicionarPlanilhaTabela(workbook, 'Histórico', tabelaHistorico(historico));
+
+  // Cada anulação com todos os campos que a API devolveu (a solicitação já é
+  // o contexto, por isso `solFornec`/`solicitacaoFornecimento` ficam de fora)
+  // e, numa aba ao lado, os itens anulados dela.
+  const listaAnulacoes = listaDe(anulacoes);
+  listaAnulacoes.forEach((anulacao, index) => {
+    const numero = String(anulacao.numero ?? anulacao.sequencial ?? index + 1);
+    const { itens, solFornec: _solFornec, solicitacaoFornecimento: _solicitacao, ...camposAnulacao } = anulacao;
+    preencherPlanilhaCamposDinamicos(workbook.addWorksheet(`Anulação ${numero}`.slice(0, 31)), camposAnulacao);
+    if (listaDe(itens).length > 0) {
+      preencherPlanilhaItens(
+        workbook.addWorksheet(`Anulação ${numero} - Itens`.slice(0, 31)),
+        null,
+        listaDe(itens).map((item, i) => ({ __fixo: String(i + 1), raw: item })),
+      );
+    }
+  });
+  adicionarPlanilhaTabela(workbook, 'Itens anulados', tabelaItensAnulados(listaAnulacoes));
   return workbook;
 }
 
@@ -1112,9 +1666,9 @@ function workbookInteracaoContabilidade(
             valor != null && typeof valor === 'object' ? (valor as Record<string, unknown>).sequencial : null;
           return [{ campo: 'Sequencial da contratação', valor: sequencial != null ? String(sequencial) : '' }];
         }
-        // `fornecedor` é sintetizado (ver linhaFornecedor).
-        if (chave === 'fornecedor') return [];
-        if (chave === 'valorTotalIntegrar' && textoMonetario(valor) != null) {
+        // `fornecedor` é sintetizado (ver linhaFornecedor); `historico` vira aba própria.
+        if (chave === 'fornecedor' || chave === 'historico') return [];
+        if ((chave === 'valorTotalIntegrar' || chave === 'valor') && textoMonetario(valor) != null) {
           return [{ campo: formatarChave(chave), valor: textoMonetario(valor) as string }];
         }
         const linha = { campo: formatarChave(chave), valor: valorCelulaDinamica(chave, valor, contexto) };
@@ -1123,6 +1677,7 @@ function workbookInteracaoContabilidade(
           ? [
               linha,
               { campo: 'Despesa', valor: valorNumeroDespesa(valor) },
+              { campo: 'Descrição da despesa', valor: valorDescricaoDespesa(valor) },
               { campo: 'Recurso', valor: valorRecursoDespesa(valor) },
               { campo: 'Número/ano do empenho', valor: valorNumeroEmpenho(raw) },
               ...camposLinhasInteracao(raw),
@@ -1132,6 +1687,7 @@ function workbookInteracaoContabilidade(
       ...(temSolicitacao ? [] : [linhaFornecedor]),
     ],
   );
+  adicionarPlanilhaTabela(workbook, 'Histórico', tabelaHistorico(raw.historico));
   return workbook;
 }
 
@@ -1203,10 +1759,9 @@ function workbookPublicacoes(publicacoes: Array<{ dadosBrutos: unknown }>): Exce
     return workbook;
   }
   publicacoes.forEach((publicacao, index) => {
-    preencherPlanilhaCamposDinamicos(
-      workbook.addWorksheet(`Publicação ${index + 1}`.slice(0, 31)),
-      (publicacao.dadosBrutos ?? {}) as Record<string, unknown>,
-    );
+    const raw = obj(publicacao.dadosBrutos);
+    preencherPlanilhaCamposDinamicos(workbook.addWorksheet(`Publicação ${index + 1}`.slice(0, 31)), raw);
+    adicionarPlanilhaTabela(workbook, `Publicação ${index + 1} - Anexos`, tabelaAnexos(raw.arquivos));
   });
   return workbook;
 }
@@ -1283,6 +1838,8 @@ export function workbookTextos(
       (chave, valor) => (chave === 'conteudo' ? conteudoTexto(valor) : valorDoCampo(chave, valor)),
       rotulos,
     );
+    // Quem anexou cada arquivo do texto, numa aba ao lado.
+    adicionarPlanilhaTabela(workbook, `Texto ${index + 1} - Anexos`, tabelaAnexos(raw.arquivos));
   });
   return workbook;
 }
@@ -1376,11 +1933,21 @@ contratosRouter.get('/:id/relatorio', async (req, res) => {
     arquivoZip.append(buffer, { name: `${slug(tituloApostilamento(apostilamento))}.xlsx` });
   }
 
+  // Rescisões, suspensões e alterações de tipo desconhecido — nenhuma
+  // alteração contratual fica de fora (mesmos documentos do PDF).
+  for (const alteracao of [
+    ...alteracoesDoContrato(contrato, 'rescisoes', 'rescisão'),
+    ...alteracoesDoContrato(contrato, 'suspensoes', 'suspensão'),
+    ...alteracoesDoContrato(contrato, 'outrasAlteracoes', 'alteração'),
+  ]) {
+    arquivoZip.append(await workbookParaBuffer(alteracao.workbook()), { name: `${slug(alteracao.titulo)}.xlsx` });
+  }
+
   // Todas as solicitações de fornecimento agrupadas numa pasta só, com o número
   // da contratação (ex.: "solicitacoes-de-fornecimento-12-2026/") — pedido do usuário.
   const pastaSolicitacoes = slug(`solicitações de fornecimento ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`);
   for (const solicitacao of contrato.solicitacoesFornecimento) {
-    const buffer = await workbookParaBuffer(workbookSolicitacaoFornecimento(solicitacao));
+    const buffer = await workbookParaBuffer(workbookSolicitacaoFornecimento(solicitacao, contrato));
     arquivoZip.append(buffer, { name: `${pastaSolicitacoes}/${slug(tituloSolicitacaoFornecimento(solicitacao))}.xlsx` });
   }
 
@@ -1400,6 +1967,11 @@ contratosRouter.get('/:id/relatorio', async (req, res) => {
 
   arquivoZip.append(await workbookParaBuffer(workbookPublicacoes(contrato.publicacoes)), {
     name: `${slug(tituloPublicacoes(contrato))}.xlsx`,
+  });
+
+  // Sempre gerado, mesmo sem despesas (aí sai com o aviso), como no PDF.
+  arquivoZip.append(await workbookParaBuffer(workbookDespesas(contrato)), {
+    name: `${slug(tituloDespesas(contrato))}.xlsx`,
   });
 
   // Entidades só com id resolvidas pelo contrato inteiro (igual ao PDF).

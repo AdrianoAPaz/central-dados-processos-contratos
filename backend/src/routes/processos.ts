@@ -4,6 +4,7 @@ import archiver from 'archiver';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import {
+  adicionarPlanilhaDadosAdicionais,
   type ContextoCelula,
   formatarChave,
   indexarEntidades,
@@ -302,58 +303,6 @@ const TIPOS_EM_ARQUIVO_PROPRIO: Record<string, string> = {
 
 type ProcessoCompleto = NonNullable<Awaited<ReturnType<typeof buscarProcesso>>>;
 
-// `camposAdicionais` do processo, como a extensão manda
-// (buscarCamposAdicionaisProcesso em browser-extension/src/background/
-// service-worker.js): [{ descricao, grupos: [{ titulo, campos: [{ titulo,
-// formato, valor, opcoes }] }] }]. Uma linha por campo preenchido, valor como a
-// tela mostra — mesma regra de valorCampoAdicional em
-// browser-extension/src/shared/campos-relatorio-processo.js.
-type CampoAdicional = { titulo?: unknown; formato?: unknown; valor?: unknown; opcoes?: unknown };
-
-function valorCampoAdicional(campo: CampoAdicional): string {
-  const valor = campo.valor;
-  if (valor == null || valor === '') return '';
-  if (Array.isArray(campo.opcoes)) {
-    const opcoes = campo.opcoes as Array<{ valor?: unknown; descricao?: unknown }>;
-    return (Array.isArray(valor) ? valor : [valor])
-      .map((v) => {
-        const opcao = opcoes.find((o) => o && String(o.valor) === String(v));
-        if (opcao && opcao.descricao != null) return String(opcao.descricao);
-        if (v === true || v === 'true') return 'Sim';
-        if (v === false || v === 'false') return 'Não';
-        return String(v);
-      })
-      .join(', ');
-  }
-  if (typeof valor === 'object') return JSON.stringify(valor);
-  const texto = String(valor);
-  const formato = typeof campo.formato === 'string' ? campo.formato : '';
-  const dataHora = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(texto);
-  if (dataHora && /^DATE/i.test(formato)) {
-    return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`;
-  }
-  if (texto === 'true') return 'Sim';
-  if (texto === 'false') return 'Não';
-  return texto;
-}
-
-function linhasDadosAdicionais(
-  camposAdicionais: unknown,
-): Array<{ configuracao: string; grupo: string; campo: string; valor: string }> {
-  return listaDe(camposAdicionais).flatMap((configuracao) =>
-    listaDe(configuracao.grupos).flatMap((grupo) =>
-      listaDe(grupo.campos)
-        .map((campo) => ({
-          configuracao: texto(configuracao.descricao) ?? '',
-          grupo: texto(grupo.titulo) ?? '',
-          campo: texto(campo.titulo) ?? '',
-          valor: valorCampoAdicional(campo),
-        }))
-        .filter((linha) => linha.valor !== ''),
-    ),
-  );
-}
-
 function tituloProcesso(processo: { numeroFormatado: string | null; idBetha: number }): string {
   return `processo ${processo.numeroFormatado ?? `id ${processo.idBetha}`}`;
 }
@@ -369,18 +318,7 @@ function workbookProcesso(processo: ProcessoCompleto): ExcelJS.Workbook {
   );
 
   // Aba "Dados adicionais" da tela do processo (TCE, Portal de Compras…).
-  const adicionais = linhasDadosAdicionais(camposAdicionais);
-  if (adicionais.length > 0) {
-    const planilha = workbook.addWorksheet('Dados adicionais');
-    planilha.columns = [
-      { header: 'Configuração', key: 'configuracao', width: 40 },
-      { header: 'Grupo', key: 'grupo', width: 30 },
-      { header: 'Campo', key: 'campo', width: 40 },
-      { header: 'Valor', key: 'valor', width: 40 },
-    ];
-    planilha.getRow(1).font = { bold: true };
-    planilha.addRows(adicionais);
-  }
+  adicionarPlanilhaDadosAdicionais(workbook, camposAdicionais);
 
   for (const tipo of TIPOS_EM_ABA_DO_PROCESSO) {
     const registros = processo.subrecursos.filter((s) => s.tipo === tipo);
