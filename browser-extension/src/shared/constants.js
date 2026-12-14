@@ -53,6 +53,12 @@ export const SUBRECURSOS_PROCESSO = {
   publicacoes: 'publicacoes',
   impugnacoes: 'impugnacoes',
   documentosexigidos: 'documentos',
+  // Vistos no código da página em 2026-12-14 (processo 713/2026): aba
+  // "Solicitações" da tela de itens (solicitações de compra que originaram o
+  // processo), "Interposição de recurso" da sessão de julgamento e convidados.
+  solicitacoescompra: 'itens/solicitacoes',
+  interposicoes: 'interposicoes',
+  convidados: 'convidados',
 }
 
 export const STORAGE_KEYS = {

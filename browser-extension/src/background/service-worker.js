@@ -997,7 +997,7 @@ function baseApiCompras(sessao) {
 
 // GET no Compras; devolve a Response crua (quem chama decide o que fazer com
 // 404/400).
-async function getCompras(sessao, caminho, params) {
+async function getCompras(sessao, caminho, params, headersExtras = {}) {
   const query = params ? `?${new URLSearchParams(params)}` : ''
   return fetch(`${baseApiCompras(sessao)}/${caminho}${query}`, {
     method: 'GET',
@@ -1005,6 +1005,7 @@ async function getCompras(sessao, caminho, params) {
       Authorization: montarAuthorization(sessao.headers.authorization),
       'App-Context': sessao.headers.appContext,
       'User-Access': sessao.headers.userAccess,
+      ...headersExtras,
     },
   })
 }
@@ -1057,7 +1058,7 @@ async function buscarSubrecursoProcesso(sessao, processoId, subrecurso) {
 }
 
 // Lista paginada de qualquer recurso do Compras (caminho relativo à API).
-async function buscarListaPaginada(sessao, caminho) {
+async function buscarListaPaginada(sessao, caminho, headersExtras = {}) {
   const PAGINA = 100
   const MAX = 500
   const registros = []
@@ -1065,10 +1066,15 @@ async function buscarListaPaginada(sessao, caminho) {
   let hasNext = true
 
   while (hasNext && registros.length < MAX) {
-    const resp = await getCompras(sessao, caminho, {
-      offset: String(offset),
-      limit: String(PAGINA),
-    })
+    const resp = await getCompras(
+      sessao,
+      caminho,
+      {
+        offset: String(offset),
+        limit: String(PAGINA),
+      },
+      headersExtras,
+    )
     if (!resp.ok) {
       if (offset === 0 && (resp.status === 404 || resp.status === 400)) return []
       throw new Error(`a API respondeu ${resp.status}`)
@@ -1088,7 +1094,11 @@ async function buscarListaPaginada(sessao, caminho) {
 // `arquivos` inline ou só no GET do texto individual). Mesma regra do Delta
 // Intelligence (`_coletarAnexosDeTextos`); sequencial pra não rajar a API.
 // `textos` já vem completo por completarTextosProcesso.
-function coletarAnexosProcesso(arquivosInline, textos, atasSessao = []) {
+// `outrosRegistros`: demais sub-recursos cujos registros trazem `arquivos`
+// inline (publicações, atos finais, pareceres…; ex.: "Famurs.pdf" da publicação
+// e o termo de homologação do ato final, que ficavam fora do zip — processo
+// 713/2026, 2026-12-14). O mesmo arquivo em dois lugares entra uma vez só.
+function coletarAnexosProcesso(arquivosInline, textos, atasSessao = [], outrosRegistros = []) {
   const anexos = Array.isArray(arquivosInline) ? [...arquivosInline] : []
   for (const texto of textos) {
     if (texto && Array.isArray(texto.arquivos)) anexos.push(...texto.arquivos)
@@ -1097,7 +1107,132 @@ function coletarAnexosProcesso(arquivosInline, textos, atasSessao = []) {
   for (const ata of atasSessao) {
     if (ata && Array.isArray(ata.arquivos)) anexos.push(...ata.arquivos)
   }
-  return anexos
+  for (const registro of outrosRegistros) {
+    if (registro && Array.isArray(registro.arquivos)) anexos.push(...registro.arquivos)
+  }
+  const vistos = new Set()
+  return anexos.filter((anexo) => {
+    if (!anexo || anexo.id == null) return true
+    const id = String(anexo.id)
+    if (vistos.has(id)) return false
+    vistos.add(id)
+    return true
+  })
+}
+
+// Sub-recursos cujos registros podem trazer anexos (`arquivos`) próprios.
+const SUBRECURSOS_COM_ANEXOS = ['publicacoes', 'atosfinais', 'pareceres', 'impugnacoes', 'documentosexigidos', 'interposicoes', 'sessoesjulgamento']
+
+// "Dados adicionais" do processo (aba do mesmo nome em "Editando processo
+// administrativo"): campos configuráveis (TCE, Portal de Compras Públicas,
+// Compras.gov.br…) que não vêm no GET do processo. Caminho visto no código da
+// página (2026-12-14): `processosadministrativo/campos-adicionais/{id}` — uma
+// lista de configurações, cada uma com `agrupadores[].campos[]` ({ titulo,
+// formato, valor, configuracoes.values }). Só o essencial é guardado.
+async function buscarCamposAdicionaisProcesso(sessao, processoId) {
+  const resp = await getCompras(sessao, `${ENDPOINT_PROCESSOS}/campos-adicionais/${limparId(processoId)}`)
+  if (!resp.ok) {
+    if (resp.status === 404 || resp.status === 400) return []
+    throw new Error(`a API respondeu ${resp.status}`)
+  }
+  const dados = await resp.json()
+  const configuracoes = Array.isArray(dados) ? dados : dados ? [dados] : []
+  return configuracoes.map((c) => ({
+    descricao: (c && c.descricaoConfiguracao) || '',
+    grupos: ((c && c.agrupadores) || []).map((g) => ({
+      titulo: (g && g.titulo) || '',
+      campos: ((g && g.campos) || []).map((campo) => ({
+        titulo: campo.titulo,
+        formato: campo.formato,
+        valor: campo.valor === undefined ? null : campo.valor,
+        opcoes: campo.configuracoes && Array.isArray(campo.configuracoes.values) ? campo.configuracoes.values : undefined,
+      })),
+    })),
+  }))
+}
+
+// Accept que faz o Compras devolver a classificação com o participante
+// completo (nome, CPF/CNPJ, MPE) — o mesmo que a tela "Classificando propostas"
+// envia.
+const ACCEPT_DETALHE = { Accept: 'application/json, application/vnd.betha.lookup.detalhe+json' }
+
+// Uma linha da classificação, só com o que a tela mostra (o registro cru repete
+// o processo e o item inteiros em cada colocação).
+function linhaClassificacao(grupo, raw) {
+  const participante = (raw && raw.participante) || {}
+  const pessoa = (participante.fornecedor && participante.fornecedor.pessoa) || {}
+  return {
+    grupo,
+    colocacao: raw && raw.colocacao,
+    participante: participante.nome || pessoa.nome || '',
+    cpfCnpj: participante.cpfCnpj || pessoa.cpfCnpj || '',
+    mpe: participante.declaracaoMPE,
+    valor: raw && raw.valor,
+    percentual: raw && raw.percentualProposto,
+    situacao: (raw && (raw.situacaoDesc || raw.situacao)) || '',
+    vencedora: raw && raw.propostaVencedora,
+  }
+}
+
+// Tela "Classificando propostas" (troféu na lista de processos): ranking dos
+// participantes. Caminhos vistos no código da página (2026-12-14), conforme o
+// tipo de julgamento: GLOBAL -> classificacoes/global/colocacoes; LOTE ->
+// classificacoes/lotes e, por lote, classificacoes/lotes/{id}/colocacoes; ITEM
+// -> classificacoes/itens e, por item, classificacoes/itens/{id}/colocacoes.
+async function buscarClassificacoesProcesso(sessao, processoId, tipoJulgamento) {
+  const base = `${ENDPOINT_PROCESSOS}/${limparId(processoId)}/classificacoes`
+  const tipo = String(tipoJulgamento || 'GLOBAL').toUpperCase()
+  if (tipo === 'LOTE' || tipo === 'ITEM') {
+    const recurso = tipo === 'LOTE' ? 'lotes' : 'itens'
+    const grupos = await buscarListaPaginada(sessao, `${base}/${recurso}`, ACCEPT_DETALHE)
+    const linhas = []
+    for (const g of grupos) {
+      if (!g || g.id == null) continue
+      const rotulo =
+        tipo === 'LOTE'
+          ? `Lote ${g.numeroLote ?? ''}${g.descricao ? ` - ${g.descricao}` : ''}`.trim()
+          : `Item ${g.numero ?? ''}${g.material && g.material.descricao ? ` - ${g.material.descricao}` : ''}`.trim()
+      const colocacoes = await buscarListaPaginada(sessao, `${base}/${recurso}/${limparId(g.id)}/colocacoes`, ACCEPT_DETALHE)
+      linhas.push(...colocacoes.map((c) => linhaClassificacao(rotulo, c)))
+    }
+    return linhas
+  }
+  const colocacoes = await buscarListaPaginada(sessao, `${base}/global/colocacoes`, ACCEPT_DETALHE)
+  return colocacoes.map((c) => linhaClassificacao('Global', c))
+}
+
+// A listagem de sessões de julgamento traz membros, andamento, representantes
+// e outros presentes vazios; o GET da sessão (`sessoesjulgamento/{id}`) traz
+// tudo. Cada lista perde a sessão repetida dentro de cada item.
+async function completarSessoesJulgamento(sessao, processoId, sessoes) {
+  const completas = []
+  for (const s of sessoes) {
+    if (!s || s.id == null) {
+      completas.push(s)
+      continue
+    }
+    const resp = await getCompras(sessao, `${ENDPOINT_PROCESSOS}/${limparId(processoId)}/sessoesjulgamento/${limparId(s.id)}`).catch(() => null)
+    const detalhe = resp && resp.ok ? await resp.json().catch(() => null) : null
+    if (!detalhe || typeof detalhe !== 'object') {
+      completas.push(s)
+      continue
+    }
+    const semSessao = (lista) =>
+      (Array.isArray(lista) ? lista : []).map((item) => {
+        if (!item || typeof item !== 'object') return item
+        const { sessaoJulgamento: _sessao, ...resto } = item
+        return resto
+      })
+    completas.push({
+      ...s,
+      sessaoJulgamentoAndamento: semSessao(detalhe.sessaoJulgamentoAndamento),
+      sessaoJulgamentoMembro: semSessao(detalhe.sessaoJulgamentoMembro),
+      sessaoJulgamentoParticipante: semSessao(detalhe.sessaoJulgamentoParticipante),
+      sessaoJulgamentoOutrosPresentes: semSessao(detalhe.sessaoJulgamentoOutrosPresentes),
+      arquivos: Array.isArray(detalhe.arquivos) && detalhe.arquivos.length ? detalhe.arquivos : s.arquivos,
+    })
+  }
+  return completas
 }
 
 // Textos do processo com `arquivos` sempre preenchido — quando a listagem não
@@ -1430,7 +1565,28 @@ async function buscarDetalhesProcesso(processoId, arquivosInline, processo) {
   }
 
   try {
-    subrecursos.anexos = coletarAnexosProcesso(arquivosInline, subrecursos.textos || [], subrecursos.atassessao || [])
+    subrecursos.sessoesjulgamento = await completarSessoesJulgamento(sessao, processoId, subrecursos.sessoesjulgamento || [])
+  } catch (e) {
+    avisos.push(`detalhe das sessões de julgamento: ${String((e && e.message) || e)}`)
+  }
+
+  const formaJulgamento = processoCompletado.formaJulgamento || (processo && processo.formaJulgamento) || {}
+  try {
+    subrecursos.classificacoes = await buscarClassificacoesProcesso(sessao, processoId, formaJulgamento.tipoJulgamento)
+  } catch (e) {
+    subrecursos.classificacoes = []
+    avisos.push(`classificação: ${String((e && e.message) || e)}`)
+  }
+
+  try {
+    processoCompletado.camposAdicionais = await buscarCamposAdicionaisProcesso(sessao, processoId)
+  } catch (e) {
+    avisos.push(`dados adicionais: ${String((e && e.message) || e)}`)
+  }
+
+  try {
+    const outrosRegistros = SUBRECURSOS_COM_ANEXOS.flatMap((tipo) => subrecursos[tipo] || [])
+    subrecursos.anexos = coletarAnexosProcesso(arquivosInline, subrecursos.textos || [], subrecursos.atassessao || [], outrosRegistros)
   } catch (e) {
     subrecursos.anexos = []
     avisos.push(`anexos: ${String((e && e.message) || e)}`)
