@@ -272,13 +272,20 @@ function valorCampoAdicional(campo) {
   const dataHora = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/)
   if (dataHora && /^DATE/i.test(campo.formato || '')) return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`
   if (/^(DECIMAL|MONETARIO|MOEDA)/i.test(campo.formato || '') && !Number.isNaN(Number(texto))) return formatarValor(texto)
+  if (/^(CPF|CNPJ|CPF_CNPJ)$/i.test(campo.formato || '')) return formatarCpfCnpj(texto) || texto
   if (texto === 'true') return 'Sim'
   if (texto === 'false') return 'Não'
   return texto
 }
 
 export function montarDadosAdicionaisProcesso(p) {
-  const configuracoes = Array.isArray(p && p.camposAdicionais) ? p.camposAdicionais : []
+  return montarDadosAdicionais(p && p.camposAdicionais)
+}
+
+// Mesmos blocos pra qualquer cadastro com "Dados adicionais" (processo, ata,
+// ocorrência da ata) — formato de buscarCamposAdicionais no service worker.
+export function montarDadosAdicionais(camposAdicionais) {
+  const configuracoes = Array.isArray(camposAdicionais) ? camposAdicionais : []
   return configuracoes
     .map((c) => {
       const grupos = Array.isArray(c && c.grupos) ? c.grupos : []
@@ -1079,9 +1086,11 @@ export function montarTabelaItensAta(itens) {
     linhas: ordenados.map((it) => {
       const material = it.material && typeof it.material === 'object' ? it.material : {}
       const unidade = material.unidadeCompra && typeof material.unidadeCompra === 'object' ? material.unidadeCompra.simbolo : ''
+      // "63013517 - PLACA DE…", como na edição do item da ata.
+      const descricao = material.descricao || (it.materialEspecificacao && it.materialEspecificacao.nome)
       return [
         texto(numeroDe(it)),
-        texto(material.descricao || (it.materialEspecificacao && it.materialEspecificacao.nome)),
+        [material.codigoMaterial, descricao].filter((v) => v != null && v !== '').join(' - '),
         texto(it.descricaoMarca),
         texto(unidade),
         formatarQuantidade(it.quantidade),
@@ -1092,6 +1101,30 @@ export function montarTabelaItensAta(itens) {
         texto(it.situacaoDesc || it.situacao),
       ]
     }),
+    omitidas: 0,
+  }
+}
+
+// Uma linha por item x entidade participante (`entidadesParticipantes`, montado
+// pelo service worker em completarAtasProcesso): a aba "Entidades" da edição
+// do item da ata.
+function montarTabelaEntidadesItensAta(itens) {
+  const numeroDe = (it) => (it && it.processoAdministrativoItemGerado && it.processoAdministrativoItemGerado.numero) ?? ''
+  const ordenados = [...(Array.isArray(itens) ? itens : [])].sort((a, b) => Number(numeroDe(a)) - Number(numeroDe(b)))
+  const linhas = ordenados.flatMap((it) =>
+    (Array.isArray(it && it.entidadesParticipantes) ? it.entidadesParticipantes : []).map((e) => [
+      String(numeroDe(it)),
+      String(e.entidade || ''),
+      formatarQuantidade(e.quantidade),
+      formatarQuantidade(e.quantidadeUtilizada),
+      formatarQuantidade(e.quantidadeCanceladaRevogada),
+      formatarQuantidade(e.quantidadeTransferida),
+      formatarQuantidade(e.saldo),
+    ]),
+  )
+  return {
+    colunas: ['Item', 'Entidade', 'Quantidade', 'Qtd. utilizada', 'Qtd. cancelada/revogada', 'Qtd. transferida', 'Saldo (qtd.)'],
+    linhas,
     omitidas: 0,
   }
 }
@@ -1206,10 +1239,35 @@ function documentoFornecedor(raw) {
 
 // Campos da ata na ordem da API, com valores monetários formatados
 // ("R$ 1.234,56") e o CPF/CNPJ do fornecedor logo depois dele.
+// Rótulos da tela "Editando ata de registro de preço" (2026-12-14) pros campos
+// da ata; os demais seguem formatarChave.
+const ROTULOS_ATA = {
+  numeroAta: 'Número',
+  anoAta: 'Ano',
+  dataAta: 'Data',
+  dataAssinatura: 'Data da assinatura',
+  dataInicioVigencia: 'Data de início de vigência',
+  dataVencimento: 'Vencimento atual',
+  dataNovoVencimento: 'Novo vencimento',
+  possibilitaAdesao: 'Possibilita adesão',
+  controlaSaldoOrganograma: 'Controlar saldo por organograma',
+  isVigente: 'Vigente',
+  possuiOcorrenciaProrragacaoQuantitativo: 'Possui ocorrência de prorrogação de quantitativo',
+  situacaoDesc: 'Situação',
+  situacao: 'Situação (código)',
+  valorTotalItens: 'Valor total dos itens',
+  quantidadeItens: 'Quantidade de itens',
+  observacao: 'Observações',
+  processoAdministrativo: 'N° e ano do processo',
+}
+
 function camposAta(raw, p) {
   // `ocorrenciaProrrogacaoQuantitativo` é a ocorrência de prorrogação inteira
   // (JSON cru no PDF); ela já sai no documento próprio de ocorrências da ata.
-  const chaves = Object.keys(raw || {}).filter((k) => k !== 'itensAta' && k !== 'ocorrencias' && !/^ocorrenciaProrrogacao/i.test(k))
+  // `camposAdicionais` sai em blocos próprios ("Dados adicionais" da ata).
+  const chaves = Object.keys(raw || {}).filter(
+    (k) => k !== 'itensAta' && k !== 'ocorrencias' && k !== 'camposAdicionais' && !/^ocorrenciaProrrogacao/i.test(k),
+  )
   const documento = documentoFornecedor(raw)
   const doProcesso = camposDoProcessoNaAta(p).filter((c) => !chaves.some((k) => normalizarChave(k) === normalizarChave(c.label)))
   const campos = []
@@ -1219,7 +1277,7 @@ function camposAta(raw, p) {
     const origemEnum = chave === 'origem' && typeof valor === 'string' && /^[A-Z][A-Z_]*$/.test(valor)
     const texto = origemEnum ? textoDeEnum(valor) : valorProcesso(chave, valor, p)
     const monetario = ehChaveMonetaria(chave) && valor != null && valor !== '' && !Number.isNaN(Number(valor))
-    campos.push({ label: formatarChave(chave), valor: monetario ? `R$ ${formatarValor(valor)}` : texto })
+    campos.push({ label: ROTULOS_ATA[chave] || formatarChave(chave), valor: monetario ? `R$ ${formatarValor(valor)}` : texto })
     if (chave === 'fornecedor' && documento) campos.push({ label: 'CPF/CNPJ do fornecedor', valor: documento })
     if (chave === 'processoAdministrativo') campos.push(...doProcesso)
   })
@@ -1256,7 +1314,12 @@ export function montarAtasRegistroPreco(p) {
       // Valores monetários da ata (ex.: valorTotalItens) saíam crus, sem
       // separadores nem R$ — formatados como "R$ 1.234,56".
       campos: camposAta(raw, p),
+      // Aba "Dados adicionais" do cadastro da ata.
+      dadosAdicionais: montarDadosAdicionais(raw && raw.camposAdicionais),
       itens: montarTabelaItensAta(itens),
+      // Aba "Entidades" da edição de cada item: quantidade por entidade,
+      // utilizada e saldo.
+      entidadesItens: montarTabelaEntidadesItensAta(itens),
       // Ocorrências são adendos da ata: relatório próprio na pasta dela, um
       // bloco por ocorrência com todos os campos (pedido do usuário, 2026-11-03).
       // Sem nenhuma ocorrência, o documento não sai.
@@ -1264,7 +1327,8 @@ export function montarAtasRegistroPreco(p) {
       // "ocorrência 1, 2, 3…" seguir a numeração da tela.
       ocorrencias: ordenarPorNumero(Array.isArray(raw && raw.ocorrencias) ? raw.ocorrencias : [], (oc) => oc && oc.sequencial).map((oc, i) => ({
         titulo: `ocorrência ${i + 1}`,
-        campos: camposDe(oc, p, ['itensOcorrencia', 'itens', 'itensAta']),
+        campos: camposDe(oc, p, ['itensOcorrencia', 'itens', 'itensAta', 'camposAdicionais']),
+        dadosAdicionais: montarDadosAdicionais(oc && oc.camposAdicionais),
         // Itens vinculados à ocorrência (formato não confirmado: busca tolerante).
         itens: montarTabelaItensOcorrencia(Array.isArray(oc && oc.itensOcorrencia) ? oc.itensOcorrencia : [], oc),
       })),

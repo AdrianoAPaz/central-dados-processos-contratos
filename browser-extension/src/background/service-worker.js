@@ -1130,7 +1130,13 @@ const SUBRECURSOS_COM_ANEXOS = ['publicacoes', 'atosfinais', 'pareceres', 'impug
 // lista de configurações, cada uma com `agrupadores[].campos[]` ({ titulo,
 // formato, valor, configuracoes.values }). Só o essencial é guardado.
 async function buscarCamposAdicionaisProcesso(sessao, processoId) {
-  const resp = await getCompras(sessao, `${ENDPOINT_PROCESSOS}/campos-adicionais/${limparId(processoId)}`)
+  return buscarCamposAdicionais(sessao, `${ENDPOINT_PROCESSOS}/campos-adicionais/${limparId(processoId)}`)
+}
+
+// Mesmo formato de "Dados adicionais" em qualquer cadastro do Compras
+// (`<recurso>/campos-adicionais/{origemId}`): processo, ata, ocorrência…
+async function buscarCamposAdicionais(sessao, caminho) {
+  const resp = await getCompras(sessao, caminho)
   if (!resp.ok) {
     if (resp.status === 404 || resp.status === 400) return []
     throw new Error(`a API respondeu ${resp.status}`)
@@ -1283,6 +1289,34 @@ async function completarAtasProcesso(sessao, processoId, atas) {
     // 2026-10-30). O caminho antigo, sob `processosadministrativo/{id}/`,
     // não existe — por isso o relatório saía sem itens.
     completa.itensAta = await buscarListaPaginada(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/itens`).catch(() => [])
+    // Aba "Entidades" da edição do item da ata: quantidade de cada entidade,
+    // quanto já foi utilizado (contratado) e o saldo. Caminho visto na tela
+    // (2026-12-14, ata 616/2026). Só o que a tela mostra é guardado — o
+    // registro cru repete a ata e o item inteiros.
+    for (const item of completa.itensAta) {
+      if (!item || item.id == null) continue
+      const entidades = await buscarListaPaginada(
+        sessao,
+        `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/itens/${limparId(item.id)}/entidades-participantes`,
+      ).catch(() => [])
+      item.entidadesParticipantes = entidades.map((e) => {
+        const participante = (e && e.processoAdministrativoEntidadeParticipante) || {}
+        const entidade = participante.entidade || {}
+        return {
+          entidade: entidade.nome || (entidade.id != null ? `id ${entidade.id}` : ''),
+          tipoInsercao: participante.tipoinsercao,
+          quantidade: e.quantidadeDistribuida,
+          quantidadeUtilizada: e.quantidadeContratada,
+          quantidadeCanceladaRevogada: e.quantidadeCanceladaRevogada,
+          quantidadeTransferida: e.qtdTransferenciaSaida,
+          saldo: e.valorSaldo,
+          valorTotal: e.valorTotal,
+        }
+      })
+    }
+    // Aba "Dados adicionais" do cadastro da ata (ex.: publicação e responsável
+    // do Licitacon/TCE-RS) — caminho visto na tela em 2026-12-14.
+    completa.camposAdicionais = await buscarCamposAdicionais(sessao, `${SUBRECURSOS_PROCESSO.atas}/campos-adicionais/${limparId(ata.id)}`).catch(() => [])
     // Ocorrências da ata (tela "Ocorrências"); caminho não confirmado — falha
     // deixa a lista vazia.
     completa.ocorrencias = await buscarListaPaginada(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/ocorrencias`).catch(() => [])
@@ -1297,6 +1331,16 @@ async function completarAtasProcesso(sessao, processoId, atas) {
         (oc.id != null
           ? await buscarListaPaginada(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/ocorrencias/${limparId(oc.id)}/itens`).catch(() => [])
           : [])
+      // Dados adicionais da ocorrência: o código da página monta
+      // `atasregistropreco/{ata}/ocorrencias/campos-adicionais/{ocorrencia}`
+      // (OcorrenciaService, 2026-12-14); ainda não visto com dados — falha
+      // deixa a lista vazia.
+      if (oc.id != null) {
+        oc.camposAdicionais = await buscarCamposAdicionais(
+          sessao,
+          `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/ocorrencias/campos-adicionais/${limparId(oc.id)}`,
+        ).catch(() => [])
+      }
     }
     completas.push(completa)
   }
