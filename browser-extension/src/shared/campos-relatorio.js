@@ -629,21 +629,58 @@ function camposTexto(raw, contexto) {
 // `conteudo` do texto vem do editor do Betha — pode ser HTML (parágrafos,
 // quebras, negrito). No relatório vira texto corrido, uma linha por
 // parágrafo, sem as tags. Texto sem tag nenhuma passa direto.
+// Entidades HTML mais comuns no editor do Betha (acentos do português
+// incluídos): o texto da ata da sessão vem SEM tags, mas com "Licita&ccedil;&atilde;o"
+// (processo 713/2026, 2026-12-14).
+const ENTIDADES_HTML = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  ordm: 'º',
+  ordf: 'ª',
+  deg: '°',
+  sect: '§',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+  bull: '•',
+  middot: '·',
+  euro: '€',
+}
+const BASES_ACENTO = { acute: '\u0301', grave: '\u0300', circ: '\u0302', tilde: '\u0303', uml: '\u0308', cedil: '\u0327' }
+
+function decodificarEntidade(original, codigo) {
+  if (codigo[0] === '#') {
+    const n = codigo[1].toLowerCase() === 'x' ? parseInt(codigo.slice(2), 16) : parseInt(codigo.slice(1), 10)
+    return Number.isNaN(n) || n > 0x10ffff ? original : String.fromCodePoint(n)
+  }
+  if (ENTIDADES_HTML[codigo] != null) return ENTIDADES_HTML[codigo]
+  if (ENTIDADES_HTML[codigo.toLowerCase()] != null) return ENTIDADES_HTML[codigo.toLowerCase()]
+  // &aacute; &Ccedil; &otilde;… -> letra + acento combinado, normalizado.
+  const m = codigo.match(/^([a-zA-Z])(acute|grave|circ|tilde|uml|cedil)$/)
+  return m ? (m[1] + BASES_ACENTO[m[2]]).normalize('NFC') : original
+}
+
+function decodificarEntidades(texto) {
+  return texto.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, decodificarEntidade)
+}
+
 export function conteudoTexto(valor) {
   if (typeof valor !== 'string') return valorTexto(valor)
-  if (!/<[a-z!/][^>]*>/i.test(valor)) return valor
-  const entidades = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-  return valor
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    .replace(/<\/\s*(p|div|li|h[1-6]|tr)\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (original, codigo) => {
-      if (codigo[0] === '#') {
-        const n = codigo[1].toLowerCase() === 'x' ? parseInt(codigo.slice(2), 16) : parseInt(codigo.slice(1), 10)
-        return Number.isNaN(n) || n > 0x10ffff ? original : String.fromCodePoint(n)
-      }
-      return entidades[codigo.toLowerCase()] ?? original
-    })
+  if (!/<[a-z!/][^>]*>/i.test(valor)) return decodificarEntidades(valor)
+  return decodificarEntidades(
+    valor
+      .replace(/<\s*br\s*\/?>/gi, '\n')
+      .replace(/<\/\s*(p|div|li|h[1-6]|tr)\s*>/gi, '\n')
+      .replace(/<[^>]*>/g, ''),
+  )
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -720,6 +757,9 @@ function pareceDataIso(v) {
 // - arquivos: [{ nome, id, tipo }, ...] -> "arquivo1.pdf, arquivo2.pdf"
 export function valorTexto(v) {
   if (v == null) return ''
+  // Relatório é lido por gente: "Sim/Não" em vez de "true/false" (mesmo
+  // rótulo do Excel da Central, valorCelula em backend/src/routes/contratos.ts).
+  if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
   if (pareceDataIso(v)) {
     const d = new Date(v)
     if (!Number.isNaN(d.getTime())) return formatarDataBr(d)

@@ -9,6 +9,7 @@ import {
   ehRegistroPreco,
   montarAtasRegistroPreco,
   montarCamposProcesso,
+  montarDadosAdicionaisProcesso,
   montarDocumentosSubrecursos,
   montarTabelaAnexadosProcesso,
   montarTabelaGenerica,
@@ -177,8 +178,15 @@ async function carregar() {
 
   document.getElementById('tabela').replaceWith(criarTabelaCampos(montarCamposProcesso(processo)))
 
-  // Itens, lotes e participantes — tabelas logo abaixo dos dados do processo.
+  // Itens, lotes e participantes — tabelas logo abaixo dos dados do processo,
+  // depois dos "Dados adicionais" (aba do mesmo nome na tela do processo).
   const containerTabelas = document.getElementById('tabelas')
+  for (const bloco of montarDadosAdicionaisProcesso(processo)) {
+    const h2 = document.createElement('h2')
+    h2.textContent = formatarTitulo(bloco.titulo)
+    containerTabelas.appendChild(h2)
+    containerTabelas.appendChild(criarTabelaCampos(bloco.campos))
+  }
   for (const { chave, rotulo, excluir, montar } of SUBRECURSOS_EM_TABELA) {
     const registros = subrecurso(processo, chave)
     const tabela = criarTabelaDinamica(montar ? montar(registros, processo) : montarTabelaGenerica(registros, excluir, processo))
@@ -226,6 +234,15 @@ async function carregar() {
       div.appendChild(h3)
       div.appendChild(criarTabelaCampos(bloco.campos))
       containerDocumentos.appendChild(div)
+    }
+    // Quadros em tabela (ex.: a classificação, um por agrupamento).
+    for (const { titulo, tabela } of documento.tabelas || []) {
+      const elemento = criarTabelaDinamica(tabela)
+      if (!elemento) continue
+      const h3 = document.createElement('h3')
+      h3.textContent = formatarTitulo(titulo)
+      containerDocumentos.appendChild(h3)
+      containerDocumentos.appendChild(elemento)
     }
   }
 

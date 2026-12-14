@@ -23,6 +23,7 @@ import {
   montarTabelaHistoricoAnexos,
   tituloBlocoTexto,
   valorCampoDinamico,
+  valorTexto,
 } from './campos-relatorio.js'
 
 // Valor exibido de um campo de processo/sub-recurso. Além do que
@@ -104,6 +105,9 @@ function valorObjetoProcesso(chave, valor, p) {
     if (valor.numeroProcesso != null) return String(valor.numeroProcesso)
   }
   if (chave === 'parametroExercicio' && valor.exercicio != null) return String(valor.exercicio)
+  // Protocolo: a tela mostra número e ano separados (10914 / 2026); saía em
+  // JSON cru (processo 713/2026, 2026-12-14).
+  if (chave === 'protocolo' && valor.numero != null) return valor.ano != null ? `${valor.numero}/${valor.ano}` : String(valor.numero)
   // Cadastros de entrega/pagamento/execução: a tela mostra a descrição. O local
   // de entrega pode vir sem descrição (só endereço): cai no logradouro. Sem
   // nenhum texto (cadastro não resolvido) segue o JSON cru, pra análise manual.
@@ -176,7 +180,7 @@ function chaveExcluida(chave, excluir) {
 
 // Sub-recursos que viram TABELA dentro do PDF/relatório do próprio processo.
 export const SUBRECURSOS_EM_TABELA = [
-  { chave: 'itens', rotulo: 'Itens', excluir: COLUNAS_ITENS_EXCLUIDAS },
+  { chave: 'itens', rotulo: 'Itens', excluir: COLUNAS_ITENS_EXCLUIDAS, montar: montarTabelaItensProcesso },
   { chave: 'lotes', rotulo: 'Lotes' },
   { chave: 'participantes', rotulo: 'Participantes', montar: montarTabelaParticipantes },
   { chave: 'entidadesparticipantes', rotulo: 'Entidades participantes' },
@@ -206,15 +210,186 @@ function montarTabelaParticipantes(participantes, p) {
   }
 }
 
+// Tabela de itens com as colunas da tela "Configurando itens" (processo
+// 713/2026, 2026-12-14): número, material (código - descrição), cota, unidade,
+// quantidade, valor unitário, valor total, lote e situação. A genérica cortava
+// em 8 colunas e deixava de fora o código do material, a cota e a situação.
+function montarTabelaItensProcesso(itens, p) {
+  if (!Array.isArray(itens) || !itens.length) return { colunas: [], linhas: [], omitidas: 0 }
+  const objeto = (v) => (v && typeof v === 'object' ? v : {})
+  const linhas = itens.map((raw) => {
+    const r = objeto(raw)
+    const material = objeto(r.material)
+    const especificacao = objeto(r.especificacao)
+    const configuracao = objeto(r.configuracao)
+    const descricao = material.descricao || especificacao.descricao || especificacao.nome || ''
+    const codigo = material.codigoMaterial ?? material.codigo
+    const unidade = especificacao.unidadeMedida || r.unidadeMedida
+    const cota = r.tipoParticipacaoDesc || (r.tipoParticipacao === 'LIVRE' ? 'Cota livre' : r.tipoParticipacao ? textoDeEnum(r.tipoParticipacao) : '')
+    const lote = objeto(r.lote)
+    const situacao = material.ativo == null ? r.statusDesc || '' : material.ativo ? 'Ativo' : 'Inativo'
+    return [
+      r.numero != null ? String(r.numero) : '',
+      [codigo, descricao].filter((v) => v != null && v !== '').join(' - '),
+      cota,
+      unidade ? String(valorProcesso('unidade', unidade, p)) : '',
+      r.quantidade != null ? String(r.quantidade) : '',
+      formatarValor(r.valorUnitario ?? configuracao.valorUnitario),
+      formatarValor(r.valorTotal ?? r.total ?? configuracao.valorTotal),
+      lote.descricao || (lote.numeroLote != null ? `Lote ${lote.numeroLote}` : ''),
+      situacao,
+    ]
+  })
+  return {
+    colunas: ['Nº', 'Material', 'Cota', 'Unidade', 'Quantidade', 'Valor unitário (R$)', 'Valor total (R$)', 'Lote', 'Situação'],
+    linhas,
+    omitidas: 0,
+  }
+}
+
+// "Dados adicionais" do processo (`camposAdicionais`, buscado pelo service
+// worker em processosadministrativo/campos-adicionais/{id}): um bloco por
+// configuração (TCE, Portal de Compras Públicas, Compras.gov.br…), só com os
+// campos preenchidos, valor como a tela mostra — opção pela descrição ("1" ->
+// "Aberto"), data/hora em dd/mm/aaaa hh:mm:ss, decimal com vírgula.
+function valorCampoAdicional(campo) {
+  const valor = campo && campo.valor
+  if (valor == null || valor === '') return ''
+  if (Array.isArray(campo.opcoes)) {
+    const valores = Array.isArray(valor) ? valor : [valor]
+    return valores
+      .map((v) => {
+        const opcao = campo.opcoes.find((o) => o && String(o.valor) === String(v))
+        if (opcao && opcao.descricao != null) return String(opcao.descricao)
+        if (v === 'true' || v === true) return 'Sim'
+        if (v === 'false' || v === false) return 'Não'
+        return String(v)
+      })
+      .join(', ')
+  }
+  if (typeof valor === 'object') return valorTexto(valor)
+  const texto = String(valor)
+  const dataHora = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/)
+  if (dataHora && /^DATE/i.test(campo.formato || '')) return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`
+  if (/^(DECIMAL|MONETARIO|MOEDA)/i.test(campo.formato || '') && !Number.isNaN(Number(texto))) return formatarValor(texto)
+  if (texto === 'true') return 'Sim'
+  if (texto === 'false') return 'Não'
+  return texto
+}
+
+export function montarDadosAdicionaisProcesso(p) {
+  const configuracoes = Array.isArray(p && p.camposAdicionais) ? p.camposAdicionais : []
+  return configuracoes
+    .map((c) => {
+      const grupos = Array.isArray(c && c.grupos) ? c.grupos : []
+      const varios = grupos.filter((g) => g && Array.isArray(g.campos) && g.campos.length).length > 1
+      const campos = grupos.flatMap((g) =>
+        (Array.isArray(g && g.campos) ? g.campos : [])
+          .map((campo) => ({
+            label: varios && g.titulo ? `${g.titulo} — ${campo.titulo}` : String(campo.titulo || ''),
+            valor: valorCampoAdicional(campo),
+          }))
+          .filter((campo) => campo.valor !== ''),
+      )
+      return { titulo: `dados adicionais — ${(c && c.descricao) || 'campos adicionais'}`, campos }
+    })
+    .filter((bloco) => bloco.campos.length)
+}
+
+// Tela "Classificando propostas" (troféu): ranking dos participantes, um
+// quadro por agrupamento (Global, cada lote ou cada item, conforme a forma de
+// julgamento). `subrecursos.classificacoes` já vem enxuto do service worker
+// (ver linhaClassificacao): grupo, colocação, participante, CPF/CNPJ, MPE,
+// valor/percentual e situação.
+export function montarDocumentoClassificacao(p) {
+  const linhas = subrecurso(p, 'classificacoes')
+  if (!linhas.length) return null
+  const grupos = []
+  for (const l of linhas) {
+    let grupo = grupos.find((g) => g.nome === l.grupo)
+    if (!grupo) grupos.push((grupo = { nome: l.grupo, linhas: [] }))
+    grupo.linhas.push(l)
+  }
+  const comPercentual = linhas.some((l) => Number(l.percentual) > 0)
+  const forma = p.formaJulgamento && typeof p.formaJulgamento === 'object' ? p.formaJulgamento.descricao : ''
+  return {
+    chave: 'classificacoes',
+    titulo: `classificação do ${tituloProcesso(p)}`,
+    blocos: forma ? [{ titulo: 'forma de julgamento', campos: [{ label: 'Forma de julgamento', valor: forma }] }] : [],
+    tabelas: grupos.map((g) => ({
+      titulo: grupos.length > 1 || g.nome !== 'Global' ? g.nome : 'Classificação',
+      tabela: {
+        colunas: ['Colocação', 'Participante', 'CPF/CNPJ', 'MPE', comPercentual ? 'Percentual (%)' : 'Valor (R$)', 'Situação'],
+        linhas: [...g.linhas]
+          .sort((a, b) => (Number(a.colocacao) || Infinity) - (Number(b.colocacao) || Infinity))
+          .map((l) => [
+            l.colocacao != null ? `${l.colocacao}º` : '',
+            String(l.participante || ''),
+            formatarCpfCnpj(l.cpfCnpj),
+            l.mpe == null ? '' : l.mpe ? 'Sim' : 'Não',
+            comPercentual ? formatarValor(l.percentual) : formatarValor(l.valor),
+            String(l.situacao || ''),
+          ]),
+      },
+    })),
+  }
+}
+
+// Solicitação de compra (aba "Solicitações" da tela de itens): os dados da
+// lista da tela primeiro (número, entidade, organograma, assunto, quantidade
+// de itens, valor) e depois TODOS os demais campos que a API devolveu.
+function camposSolicitacaoCompra(raw, p) {
+  const r = raw || {}
+  const organograma = r.organograma && typeof r.organograma === 'object' ? r.organograma : null
+  const principais = [
+    { label: 'Número', valor: r.codSolicitacao != null ? (r.exercicio != null ? `${r.codSolicitacao}/${r.exercicio}` : String(r.codSolicitacao)) : '' },
+    { label: 'Data', valor: formatarData(r.dtSolicitacao) },
+    { label: 'Entidade', valor: valorProcesso('entidade', r.entidade, p) },
+    {
+      label: 'Organograma',
+      valor: organograma ? [organograma.numeroFormatado || organograma.numero, organograma.descricao].filter(Boolean).join(' - ') : '',
+    },
+    { label: 'Assunto', valor: r.assunto || '' },
+    { label: 'Objeto', valor: r.objetoSolicitacao || '' },
+    { label: 'Solicitante', valor: r.nomeSolicitante || '' },
+    { label: 'Justificativa', valor: r.justificativa || '' },
+    { label: 'Quantidade de itens', valor: r.qtdItens ?? '' },
+    { label: 'Valor total (R$)', valor: formatarValor(r.valorTotal) },
+    { label: 'Situação', valor: r.statusDesc || r.status || '' },
+    { label: 'Tipo de necessidade', valor: r.tipoNecessidadeDesc || (r.tipoNecessidade ? textoDeEnum(r.tipoNecessidade) : '') },
+    // Tipo de preço da cotação (VALOR_MEDIO -> "Valor medio"); a cotação em si
+    // só repete esse dado e o id — sairia em JSON cru.
+    { label: 'Tipo de preço', valor: r.tipoPrecoDesc || (r.tipoPreco ? textoDeEnum(r.tipoPreco) : '') },
+    { label: 'Valor total aprovado (R$)', valor: formatarValor(r.valorTotalAprovado) },
+  ]
+  const usadas = [
+    'codSolicitacao', 'exercicio', 'dtSolicitacao', 'entidade', 'organograma', 'assunto', 'objetoSolicitacao', 'nomeSolicitante', 'justificativa',
+    'qtdItens', 'valorTotal', 'statusDesc', 'status', 'tipoNecessidade', 'tipoNecessidadeDesc', 'tipoPreco', 'tipoPrecoDesc', 'valorTotalAprovado', 'cotacao',
+  ]
+  return [...principais, ...camposDe(r, p, usadas)]
+}
+
+function tituloSolicitacaoCompra(raw, index) {
+  const r = raw || {}
+  if (r.codSolicitacao == null) return `solicitação de compra ${index + 1}`
+  return `solicitação de compra ${r.codSolicitacao}${r.exercicio != null ? `/${r.exercicio}` : ''}`
+}
+
 // Sub-recursos que viram um DOCUMENTO próprio (um PDF cada), com todos os
 // campos de cada registro — mesmo princípio dos aditivos/solicitações do
 // contrato. `singular` nomeia cada bloco dentro do documento. `textos` (rotina
 // "Textos" do processo, pedido do usuário, 2026-10-21) sai sempre, mesmo sem
 // registros (aí com o aviso `vazio`), e cada bloco leva o título do texto —
 // mesmo documento "textos contrato X" das contratações.
+// Listas da sessão que camposDetalheSessao mostra já resumidas (nomes, papéis,
+// datas) — cruas, sairiam como JSON.
+const LISTAS_DA_SESSAO = ['sessaoJulgamentoAndamento', 'sessaoJulgamentoMembro', 'sessaoJulgamentoParticipante', 'sessaoJulgamentoOutrosPresentes']
+
 export const SUBRECURSOS_EM_DOCUMENTO = [
+  { chave: 'solicitacoescompra', rotulo: 'solicitações de compra', singular: 'solicitação de compra' },
   { chave: 'pareceres', rotulo: 'pareceres', singular: 'parecer' },
-  { chave: 'sessoesjulgamento', rotulo: 'sessões de julgamento', singular: 'sessão de julgamento' },
+  { chave: 'sessoesjulgamento', rotulo: 'sessões de julgamento', singular: 'sessão de julgamento', ocultar: LISTAS_DA_SESSAO },
+  { chave: 'interposicoes', rotulo: 'interposições de recurso', singular: 'interposição de recurso' },
   { chave: 'atassessao', rotulo: 'atas das sessões de julgamento', singular: 'ata da sessão' },
   { chave: 'atosfinais', rotulo: 'atos finais', singular: 'ato final' },
   { chave: 'despesas', rotulo: 'despesas', singular: 'despesa' },
@@ -222,6 +397,7 @@ export const SUBRECURSOS_EM_DOCUMENTO = [
   { chave: 'publicacoes', rotulo: 'publicações', singular: 'publicação' },
   { chave: 'impugnacoes', rotulo: 'impugnações', singular: 'impugnação' },
   { chave: 'documentosexigidos', rotulo: 'documentos exigidos', singular: 'documento exigido' },
+  { chave: 'convidados', rotulo: 'convidados', singular: 'convidado' },
   { chave: 'atas', rotulo: 'atas de registro de preços', singular: 'ata', ocultar: ['itensAta', 'ocorrencias', 'ocorrenciaProrrogacaoQuantitativo'] },
   { chave: 'textos', rotulo: 'textos', singular: 'texto', vazio: MENSAGEM_SEM_TEXTOS },
 ]
@@ -298,6 +474,8 @@ const CHAVES_PRINCIPAIS = new Set([
   // relatório próprio (montarDocumentoFormaContratacao), não no do processo.
   'contratacao',
   'formaJulgamento',
+  // "Dados adicionais": blocos próprios (montarDadosAdicionaisProcesso).
+  'camposAdicionais',
 ])
 
 // Listas do processo que o relatório já mostra em tabelas próprias (itens,
@@ -588,9 +766,10 @@ function montarTabelaPropostas(propostas, p) {
 export function montarDocumentosSubrecursos(p) {
   const base = tituloProcesso(p)
   const participantes = montarDocumentoParticipantes(p)
+  const classificacao = montarDocumentoClassificacao(p)
   const demais = montarDocumentosDemais(p, base)
   const formaContratacao = montarDocumentoFormaContratacao(p)
-  return participantes ? [formaContratacao, participantes, ...demais] : [formaContratacao, ...demais]
+  return [formaContratacao, participantes, classificacao, ...demais].filter(Boolean)
 }
 
 function textoSimNao(valor) {
@@ -669,7 +848,7 @@ function montarDocumentoFormaContratacao(p) {
     if (tratadas.has(chave)) continue
     campos.push({
       label: ROTULOS_CONTRATACAO[chave] || formatarChave(chave),
-      valor: valor == null ? '' : textoSimNao(valorProcesso(chave, valor, p)),
+      valor: valor == null ? '' : typeof valor === 'boolean' ? textoSimNao(valor) : valorProcesso(chave, valor, p),
     })
   }
 
@@ -730,6 +909,7 @@ function montarDocumentosDemais(p, base) {
         ...registros.map((raw, index) => {
           if (chave === 'textos') return { titulo: tituloBlocoTexto(raw, index), campos: camposTextoProcesso(raw, p) }
           if (chave === 'atassessao') return { titulo: `${singular} ${index + 1}`, campos: camposAtaSessao(raw, p) }
+          if (chave === 'solicitacoescompra') return { titulo: tituloSolicitacaoCompra(raw, index), campos: camposSolicitacaoCompra(raw, p) }
           const campos = camposDe(raw, p, ocultar)
           if (chave === 'sessoesjulgamento') campos.push(...camposDetalheSessao(raw, p))
           return { titulo: `${singular} ${index + 1}`, campos }
@@ -766,20 +946,54 @@ function camposAtaSessao(raw, _p) {
   ].filter((campo) => campo.valor !== '' && campo.valor != null)
 }
 
-// Membros e andamento da sessão de julgamento, que a lista de sessões traz
-// vazios: vêm da sessão aninhada nas atas (`atassessao`), ligada pelo id.
+// Membros, andamento, representantes e outros presentes da sessão de
+// julgamento. A lista de sessões traz essas listas vazias; o service worker
+// completa cada sessão com o GET dela (completarSessoesJulgamento). Sessão
+// salva antes disso cai na sessão aninhada nas atas (`atassessao`), que só tem
+// membros e andamento.
+function listaPreenchida(...listas) {
+  return listas.find((l) => Array.isArray(l) && l.length) || []
+}
+
 function camposDetalheSessao(sessao, p) {
   const ata = subrecurso(p, 'atassessao').find((a) => a && a.sessaoJulgamento && String(a.sessaoJulgamento.id) === String(sessao && sessao.id))
-  const detalhe = ata && ata.sessaoJulgamento
-  if (!detalhe) return []
-  const membros = (detalhe.sessaoJulgamentoMembro || []).map((m) => descreverPessoa(m.comissaoLicitacaoMembro)).filter(Boolean).join(', ')
-  const andamento = (detalhe.sessaoJulgamentoAndamento || [])
+  const daAta = (ata && ata.sessaoJulgamento) || {}
+  const s = sessao || {}
+  const membros = listaPreenchida(s.sessaoJulgamentoMembro, daAta.sessaoJulgamentoMembro)
+    .map((m) => descreverPessoa(m.comissaoLicitacaoMembro))
+    .filter(Boolean)
+    .join(', ')
+  const andamento = listaPreenchida(s.sessaoJulgamentoAndamento, daAta.sessaoJulgamentoAndamento)
     .map((a) => [valorProcesso('dataHoraAndamento', a.dataHoraAndamento, p), a.situacaoAndamentoDesc || a.situacao].filter(Boolean).join(' - '))
+    .filter(Boolean)
+    .join('; ')
+  // Aba "Representantes": participante e o representante legal dele.
+  const representantes = listaPreenchida(s.sessaoJulgamentoParticipante, daAta.sessaoJulgamentoParticipante)
+    .map((r) => {
+      const participante = nomeParticipante(r.participante)
+      const cpf = formatarCpfCnpj(r.cpfRepresentanteLegal)
+      const representante = r.representanteLegal ? `representante: ${r.representanteLegal}${cpf ? ` (CPF ${cpf})` : ''}` : ''
+      return [participante, representante].filter(Boolean).join(' — ')
+    })
+    .filter(Boolean)
+    .join('; ')
+  // Aba "Outros presentes": responsavel { pessoa { nome, cpfCnpj }, cargo { nome } }.
+  const outrosPresentes = listaPreenchida(s.sessaoJulgamentoOutrosPresentes, daAta.sessaoJulgamentoOutrosPresentes)
+    .map((o) => {
+      const responsavel = (o && (o.responsavel || o)) || {}
+      const pessoa = responsavel.pessoa || responsavel
+      if (!pessoa.nome) return ''
+      const cpf = formatarCpfCnpj(pessoa.cpfCnpj)
+      const cargo = (responsavel.cargo && responsavel.cargo.nome) || (o && o.cargo && o.cargo.nome) || ''
+      return `${pessoa.nome}${cpf ? ` (CPF ${cpf})` : ''}${cargo ? ` — ${cargo}` : ''}`
+    })
     .filter(Boolean)
     .join('; ')
   return [
     { label: 'Membros da sessão', valor: membros },
     { label: 'Andamento da sessão', valor: andamento },
+    { label: 'Representantes', valor: representantes },
+    { label: 'Outros presentes', valor: outrosPresentes },
   ].filter((campo) => campo.valor)
 }
 

@@ -33,6 +33,17 @@ const TIPOS_SUBRECURSO: Record<string, string> = {
   atas: 'Atas de registro de preços',
   textos: 'Textos',
   anexos: 'Anexos',
+  // Vistos nas telas do processo 713/2026 (2026-12-14) e buscados pela
+  // extensão: ranking da tela "Classificando propostas", solicitações de
+  // compra (aba "Solicitações" dos itens), publicações, impugnações,
+  // interposições de recurso, documentos exigidos e convidados.
+  classificacoes: 'Classificação',
+  solicitacoescompra: 'Solicitações de compra',
+  publicacoes: 'Publicações',
+  impugnacoes: 'Impugnações',
+  interposicoes: 'Interposições de recurso',
+  documentosexigidos: 'Documentos exigidos',
+  convidados: 'Convidados',
 };
 
 function inteiro(valor: unknown): number | null {
@@ -220,6 +231,10 @@ function valorObjetoProcesso(chave: string, valor: Record<string, unknown>, cont
     if (valor.numeroProcesso != null) return String(valor.numeroProcesso);
   }
   if (chave === 'parametroExercicio' && valor.exercicio != null) return String(valor.exercicio);
+  // Protocolo: a tela mostra número e ano (10914/2026); saía em JSON cru.
+  if (chave === 'protocolo' && valor.numero != null) {
+    return valor.ano != null ? `${String(valor.numero)}/${String(valor.ano)}` : String(valor.numero);
+  }
   // `contratacao` do processo: dados da licitação/contratação direta —
   // modalidade + número sequencial (ex.: "Concorrência eletrônica 4/2026").
   if (chave === 'contratacao' && valor.numeroSequencial != null) {
@@ -266,20 +281,78 @@ function preencherPlanilhaTabelaDinamica(
 // demais (abaixo) viram um arquivo .xlsx próprio dentro do zip — mesmo
 // princípio do relatório de contrato (um documento por arquivo) e do PDF da
 // extensão (browser-extension/src/shared/pdf-relatorio-processo.js).
-const TIPOS_EM_ABA_DO_PROCESSO = ['itens', 'lotes', 'participantes', 'anexos'];
+const TIPOS_EM_ABA_DO_PROCESSO = ['itens', 'lotes', 'participantes', 'classificacoes', 'anexos'];
 
 // tipo -> nome usado no título do arquivo ("pareceres do processo 45/2026").
 const TIPOS_EM_ARQUIVO_PROPRIO: Record<string, string> = {
+  solicitacoescompra: 'solicitações de compra',
   pareceres: 'pareceres',
   sessoesjulgamento: 'sessões de julgamento',
   atosfinais: 'atos finais',
   despesas: 'despesas',
   historico: 'histórico',
   atas: 'atas de registro de preços',
+  publicacoes: 'publicações',
+  impugnacoes: 'impugnações',
+  interposicoes: 'interposições de recurso',
+  documentosexigidos: 'documentos exigidos',
+  convidados: 'convidados',
   textos: 'textos',
 };
 
 type ProcessoCompleto = NonNullable<Awaited<ReturnType<typeof buscarProcesso>>>;
+
+// `camposAdicionais` do processo, como a extensão manda
+// (buscarCamposAdicionaisProcesso em browser-extension/src/background/
+// service-worker.js): [{ descricao, grupos: [{ titulo, campos: [{ titulo,
+// formato, valor, opcoes }] }] }]. Uma linha por campo preenchido, valor como a
+// tela mostra — mesma regra de valorCampoAdicional em
+// browser-extension/src/shared/campos-relatorio-processo.js.
+type CampoAdicional = { titulo?: unknown; formato?: unknown; valor?: unknown; opcoes?: unknown };
+
+function valorCampoAdicional(campo: CampoAdicional): string {
+  const valor = campo.valor;
+  if (valor == null || valor === '') return '';
+  if (Array.isArray(campo.opcoes)) {
+    const opcoes = campo.opcoes as Array<{ valor?: unknown; descricao?: unknown }>;
+    return (Array.isArray(valor) ? valor : [valor])
+      .map((v) => {
+        const opcao = opcoes.find((o) => o && String(o.valor) === String(v));
+        if (opcao && opcao.descricao != null) return String(opcao.descricao);
+        if (v === true || v === 'true') return 'Sim';
+        if (v === false || v === 'false') return 'Não';
+        return String(v);
+      })
+      .join(', ');
+  }
+  if (typeof valor === 'object') return JSON.stringify(valor);
+  const texto = String(valor);
+  const formato = typeof campo.formato === 'string' ? campo.formato : '';
+  const dataHora = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(texto);
+  if (dataHora && /^DATE/i.test(formato)) {
+    return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`;
+  }
+  if (texto === 'true') return 'Sim';
+  if (texto === 'false') return 'Não';
+  return texto;
+}
+
+function linhasDadosAdicionais(
+  camposAdicionais: unknown,
+): Array<{ configuracao: string; grupo: string; campo: string; valor: string }> {
+  return listaDe(camposAdicionais).flatMap((configuracao) =>
+    listaDe(configuracao.grupos).flatMap((grupo) =>
+      listaDe(grupo.campos)
+        .map((campo) => ({
+          configuracao: texto(configuracao.descricao) ?? '',
+          grupo: texto(grupo.titulo) ?? '',
+          campo: texto(campo.titulo) ?? '',
+          valor: valorCampoAdicional(campo),
+        }))
+        .filter((linha) => linha.valor !== ''),
+    ),
+  );
+}
 
 function tituloProcesso(processo: { numeroFormatado: string | null; idBetha: number }): string {
   return `processo ${processo.numeroFormatado ?? `id ${processo.idBetha}`}`;
@@ -290,9 +363,24 @@ function tituloProcesso(processo: { numeroFormatado: string | null; idBetha: num
 function workbookProcesso(processo: ProcessoCompleto): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   const contexto = contextoProcesso(processo);
-  preencherPlanilhaCamposDinamicos(workbook.addWorksheet('Processo'), processo.dadosBrutos as Record<string, unknown>, (chave, valor) =>
+  const { camposAdicionais, ...dadosProcesso } = (processo.dadosBrutos ?? {}) as Record<string, unknown>;
+  preencherPlanilhaCamposDinamicos(workbook.addWorksheet('Processo'), dadosProcesso, (chave, valor) =>
     valorCelulaProcesso(chave, valor, contexto),
   );
+
+  // Aba "Dados adicionais" da tela do processo (TCE, Portal de Compras…).
+  const adicionais = linhasDadosAdicionais(camposAdicionais);
+  if (adicionais.length > 0) {
+    const planilha = workbook.addWorksheet('Dados adicionais');
+    planilha.columns = [
+      { header: 'Configuração', key: 'configuracao', width: 40 },
+      { header: 'Grupo', key: 'grupo', width: 30 },
+      { header: 'Campo', key: 'campo', width: 40 },
+      { header: 'Valor', key: 'valor', width: 40 },
+    ];
+    planilha.getRow(1).font = { bold: true };
+    planilha.addRows(adicionais);
+  }
 
   for (const tipo of TIPOS_EM_ABA_DO_PROCESSO) {
     const registros = processo.subrecursos.filter((s) => s.tipo === tipo);

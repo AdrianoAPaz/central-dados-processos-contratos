@@ -10,6 +10,7 @@ import {
   PASTA_ATAS_REGISTRO_PRECO,
   SUBRECURSOS_EM_TABELA,
   montarCamposProcesso,
+  montarDadosAdicionaisProcesso,
   montarDocumentosParticipantesIndividuais,
   montarDocumentosSubrecursos,
   montarTabelaAnexadosProcesso,
@@ -31,6 +32,12 @@ import {
 export function gerarPdfProcesso(processo) {
   const { doc, cursor: inicio } = novoDocumento(tituloProcesso(processo))
   let cursor = desenharTabelaCampos(doc, inicio, montarCamposProcesso(processo))
+
+  // Aba "Dados adicionais" da tela do processo (TCE, Portal de Compras…).
+  for (const bloco of montarDadosAdicionaisProcesso(processo)) {
+    cursor = desenharTitulo(doc, cursor, bloco.titulo)
+    cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
+  }
 
   for (const { chave, rotulo, excluir, montar } of SUBRECURSOS_EM_TABELA) {
     const registros = subrecurso(processo, chave)
@@ -77,6 +84,12 @@ export function gerarPdfSubrecurso(documento) {
   for (const bloco of documento.blocos) {
     cursor = desenharTitulo(doc, cursor, bloco.titulo)
     cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
+  }
+  // Quadros em tabela (ex.: a classificação, um por agrupamento).
+  for (const { titulo, tabela } of documento.tabelas || []) {
+    if (!tabela.linhas.length) continue
+    cursor = desenharTitulo(doc, cursor, titulo)
+    cursor = desenharTabelaDinamica(doc, cursor, tabela)
   }
   return finalizarDocumento(doc)
 }
