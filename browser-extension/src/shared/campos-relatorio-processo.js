@@ -25,7 +25,6 @@ import {
   montarTabelaHistoricoAnexos,
   tituloBlocoTexto,
   valorCampoDinamico,
-  valorTexto,
 } from './campos-relatorio.js'
 
 // Valor exibido de um campo de processo/sub-recurso. Além do que
