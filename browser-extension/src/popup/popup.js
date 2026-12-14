@@ -410,6 +410,22 @@ function enriquecerAditivosSolicitacoes(solicitacoes, aditivosDaListagem, altera
   })
 }
 
+// Completa o contrato da listagem com o que só o detalhe traz (ver
+// 'buscar-complemento-contrato' no service worker): campo ausente na listagem,
+// ou cadastro que veio só com o id (`prazoEntrega: { id }`), passa a usar o do
+// detalhe. Best-effort: sem resposta, o contrato segue como veio.
+function completarComDetalhe(contrato, resp) {
+  const complemento = resp && !resp.erro ? resp : {}
+  const detalhe = complemento.detalhe || {}
+  const completo = { ...contrato, camposAdicionais: complemento.camposAdicionais || [] }
+  for (const [chave, valor] of Object.entries(detalhe)) {
+    const atual = contrato[chave]
+    const soId = atual && typeof atual === 'object' && !Array.isArray(atual) && atual.descricao == null && atual.nome == null
+    if (atual == null || soId) completo[chave] = valor
+  }
+  return completo
+}
+
 async function comDetalhes(contrato) {
   if (contrato.id == null) return contrato
 
@@ -425,6 +441,7 @@ async function comDetalhes(contrato) {
     respInteracoes,
     respResumo,
     respDespesas,
+    respComplemento,
   ] =
     await Promise.all([
       chrome.runtime.sendMessage({ type: 'buscar-aditivos', id: contrato.id }),
@@ -438,6 +455,7 @@ async function comDetalhes(contrato) {
       chrome.runtime.sendMessage({ type: 'buscar-interacoes-contabilidade', id: contrato.id }),
       chrome.runtime.sendMessage({ type: 'buscar-resumo-valores', id: contrato.id }),
       chrome.runtime.sendMessage({ type: 'buscar-despesas', id: contrato.id }),
+      chrome.runtime.sendMessage({ type: 'buscar-complemento-contrato', id: contrato.id }),
     ])
   if (respAditivos && respAditivos.erro) throw new Error(respAditivos.erro)
   if (respItens && respItens.erro) throw new Error(respItens.erro)
@@ -554,12 +572,29 @@ async function comDetalhes(contrato) {
           return { ...recebimento, itens: (respItens && respItens.itens) || [] }
         }),
       )
-      return { ...sf, itens: ordenarItensPorNumero(itensSf), historico, anulacoes, recebimentos: recebimentosComItens }
+      // Abas "Despesas" e "Dados adicionais" da solicitação — best-effort.
+      const respComplementoSf = await chrome.runtime.sendMessage({
+        type: 'buscar-complemento-solicitacao',
+        contratoId: contrato.id,
+        solicitacaoId: sf.id,
+      })
+      const complementoSf = respComplementoSf && !respComplementoSf.erro ? respComplementoSf : {}
+      return {
+        ...sf,
+        itens: ordenarItensPorNumero(itensSf),
+        historico,
+        anulacoes,
+        recebimentos: recebimentosComItens,
+        despesas: complementoSf.despesas || [],
+        camposAdicionais: complementoSf.camposAdicionais || [],
+      }
     }),
   )
 
+  const completarContrato = (c) => completarComDetalhe(c, respComplemento)
+
   return {
-    ...(await enriquecerFundamentoLegal(contrato)),
+    ...completarContrato(await enriquecerFundamentoLegal(contrato)),
     itens: respItens.itens || [],
     aditivos: aditivosComItens,
     apostilamentos,

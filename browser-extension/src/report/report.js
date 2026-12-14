@@ -14,6 +14,7 @@ import {
   montarDocumentoPublicacoes,
   montarDocumentoDespesas,
   montarDocumentoTextos,
+  montarDadosAdicionais,
   MENSAGEM_SEM_RESPONSAVEIS,
   MENSAGEM_SEM_DESPESAS,
   MENSAGEM_SEM_TEXTOS,
@@ -69,6 +70,16 @@ function adicionarAnexadosPor(container, tabela) {
   container.appendChild(tabelaDom)
 }
 
+// Blocos "dados adicionais — <configuração>" (montarDadosAdicionais).
+function adicionarDadosAdicionais(container, blocos, tag) {
+  for (const bloco of blocos || []) {
+    const titulo = document.createElement(tag)
+    titulo.textContent = formatarTitulo(bloco.titulo)
+    container.appendChild(titulo)
+    container.appendChild(criarTabelaCampos(bloco.campos))
+  }
+}
+
 async function carregar() {
   const stored = await chrome.storage.local.get(STORAGE_KEY)
   const contrato = stored[STORAGE_KEY]
@@ -81,8 +92,10 @@ async function carregar() {
 
   document.getElementById('tabela').replaceWith(criarTabelaCampos(montarCamposRelatorio(contrato)))
 
-  // Itens do contrato — logo abaixo dos dados do contrato.
+  // Itens do contrato — logo abaixo dos dados do contrato (e dos dados
+  // adicionais, quando houver).
   const containerItensContrato = document.getElementById('itensContrato')
+  adicionarDadosAdicionais(containerItensContrato, montarDadosAdicionais(contrato.camposAdicionais), 'h2')
   const tabelaItensContrato = criarTabelaDinamica(montarTabelaItens(contrato.itens))
   if (tabelaItensContrato) {
     const titulo = document.createElement('h2')
@@ -182,7 +195,7 @@ async function carregar() {
   // Solicitações de fornecimento vinculadas ao contrato — cada uma com TODOS
   // os campos que a API devolveu (pedido do usuário: "todas as
   // informações"), no mesmo estilo de seção dos aditivos.
-  const secoesSf = montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento)
+  const secoesSf = montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento, contrato)
   if (secoesSf.length) {
     const container = document.getElementById('solicitacoesFornecimento')
     const titulo = document.createElement('h2')
@@ -209,6 +222,16 @@ async function carregar() {
         semItens.textContent = `${secao.titulo} sem itens vinculados`
         bloco.appendChild(semItens)
       }
+
+      // Aba "Despesas" e "Dados adicionais" da solicitação.
+      const tabelaDespesasSf = criarTabelaDinamica(secao.tabelaDespesas)
+      if (tabelaDespesasSf) {
+        const h4 = document.createElement('h4')
+        h4.textContent = formatarTitulo(`Despesas (${secao.tabelaDespesas.linhas.length})`)
+        bloco.appendChild(h4)
+        bloco.appendChild(tabelaDespesasSf)
+      }
+      adicionarDadosAdicionais(bloco, secao.dadosAdicionais, 'h4')
 
       // Histórico (quem registrou cada situação e quando).
       const tabelaHistoricoSf = criarTabelaDinamica(secao.tabelaHistorico)

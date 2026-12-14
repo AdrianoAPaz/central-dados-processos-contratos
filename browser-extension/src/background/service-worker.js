@@ -126,6 +126,46 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true
   }
 
+  // O que a tela "Editando contratação" mostra e a listagem não traz: os
+  // organogramas autorizados, a forma de contratação e o prazo de entrega /
+  // condição de pagamento por extenso (a listagem só traz o id deles) — tudo
+  // no GET contratacoes/{id} — e os dados adicionais
+  // (contratacoes/campos-adicionais/{id}). Vistos ao vivo em 2026-12-14.
+  // Best-effort: falha devolve vazio.
+  if (message.type === 'buscar-complemento-contrato') {
+    const id = limparId(message.id)
+    Promise.all([
+      buscarItemDeSubrecurso(`${ENDPOINT_CONTRATACOES}/${id}`).catch(() => null),
+      buscarCamposAdicionaisContratos(`${ENDPOINT_CONTRATACOES}/campos-adicionais/${id}`),
+    ])
+      .then(([detalhe, camposAdicionais]) => {
+        const doDetalhe = {}
+        for (const chave of ['organogramasAutorizados', 'formaContratacao', 'prazoEntrega', 'formaPagamento', 'tipoGarantia']) {
+          if (detalhe && detalhe[chave] != null) doDetalhe[chave] = detalhe[chave]
+        }
+        sendResponse({ detalhe: doDetalhe, camposAdicionais })
+      })
+      .catch((e) => sendResponse({ erro: String((e && e.message) || e) }))
+    return true
+  }
+
+  // Abas "Despesas" e "Dados adicionais" de UMA solicitação de fornecimento
+  // (GET solicitacoesfornecimento/{sfId}/despesas e
+  // contratacoes/{id}/solicitacoesfornecimento/campos-adicionais/{sfId}, vistos
+  // ao vivo em 2026-12-14). Best-effort: falha devolve vazio.
+  if (message.type === 'buscar-complemento-solicitacao') {
+    const sfId = limparId(message.solicitacaoId)
+    Promise.all([
+      buscarSubrecurso(`solicitacoesfornecimento/${sfId}/despesas`).catch(() => []),
+      buscarCamposAdicionaisContratos(
+        `${ENDPOINT_CONTRATACOES}/${limparId(message.contratoId)}/solicitacoesfornecimento/campos-adicionais/${sfId}`,
+      ),
+    ])
+      .then(([despesas, camposAdicionais]) => sendResponse({ despesas, camposAdicionais }))
+      .catch((e) => sendResponse({ erro: String((e && e.message) || e) }))
+    return true
+  }
+
   if (message.type === 'buscar-itens') {
     buscarSubrecurso(`${ENDPOINT_CONTRATACOES}/${limparId(message.id)}/itens`)
       .then((itens) => sendResponse({ itens }))
@@ -1141,7 +1181,22 @@ async function buscarCamposAdicionais(sessao, caminho) {
     if (resp.status === 404 || resp.status === 400) return []
     throw new Error(`a API respondeu ${resp.status}`)
   }
-  const dados = await resp.json()
+  return normalizarCamposAdicionais(await resp.json())
+}
+
+// O Contratos usa o mesmo formato (`descricaoConfiguracao`, `agrupadores[]`):
+// contratacoes/campos-adicionais/{id} e
+// contratacoes/{id}/solicitacoesfornecimento/campos-adicionais/{sfId}, vistos
+// ao vivo em 2026-12-14. Falha vira lista vazia — o resto do relatório segue.
+async function buscarCamposAdicionaisContratos(caminho) {
+  try {
+    return normalizarCamposAdicionais(await buscarItemDeSubrecurso(caminho))
+  } catch {
+    return []
+  }
+}
+
+function normalizarCamposAdicionais(dados) {
   const configuracoes = Array.isArray(dados) ? dados : dados ? [dados] : []
   return configuracoes.map((c) => ({
     descricao: (c && c.descricaoConfiguracao) || '',

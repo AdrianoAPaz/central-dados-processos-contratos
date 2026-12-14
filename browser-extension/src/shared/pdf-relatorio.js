@@ -22,6 +22,7 @@ import {
   montarSecoesRecebimentos,
   montarDocumentoPublicacoes,
   montarDocumentoTextos,
+  montarDadosAdicionais,
   tituloContrato,
   MENSAGEM_SEM_RESPONSAVEIS,
   MENSAGEM_SEM_TEXTOS,
@@ -217,11 +218,22 @@ function desenharAnexadosPor(doc, cursor, tabela) {
   return desenharTabelaDinamica(doc, desenharTitulo(doc, cursor, 'Anexados por'), tabela)
 }
 
+// Blocos "dados adicionais — <configuração>" (montarDadosAdicionais), um
+// título e uma tabela de campos por configuração. Devolve o cursor.
+function desenharDadosAdicionais(doc, cursor, blocos) {
+  for (const bloco of blocos || []) {
+    cursor = desenharTitulo(doc, cursor, bloco.titulo)
+    cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
+  }
+  return cursor
+}
+
 // PDF com os dados do contrato + itens do contrato — sem aditivos nem
 // solicitações de fornecimento (cada um vira o seu próprio documento).
 export function gerarPdfContrato(contrato) {
   const { doc, cursor: inicio } = novoDocumento(tituloContrato(contrato))
   let cursor = desenharTabelaCampos(doc, inicio, montarCamposRelatorio(contrato))
+  cursor = desenharDadosAdicionais(doc, cursor, montarDadosAdicionais(contrato.camposAdicionais))
 
   const tabelaItens = montarTabelaItens(contrato.itens)
   if (tabelaItens.linhas.length) {
@@ -296,12 +308,19 @@ export function gerarPdfApostilamento(secao) {
 export function gerarPdfSolicitacaoFornecimento(secao) {
   const { doc, cursor: inicio } = novoDocumento(secao.titulo)
   let cursor = desenharTabelaCampos(doc, inicio, secao.campos)
+  cursor = desenharDadosAdicionais(doc, cursor, secao.dadosAdicionais)
 
   cursor = desenharTitulo(doc, cursor, 'Itens')
   if (secao.tabelaItens.linhas.length) {
     cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaItens)
   } else {
     cursor = desenharAviso(doc, cursor, 'Sem itens vinculados')
+  }
+
+  // Aba "Despesas" da solicitação.
+  if (secao.tabelaDespesas && secao.tabelaDespesas.linhas.length) {
+    cursor = desenharTitulo(doc, cursor, `Despesas (${secao.tabelaDespesas.linhas.length})`)
+    cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaDespesas)
   }
 
   // Trilha de auditoria: quem registrou cada situação e quando.
@@ -469,7 +488,7 @@ export function listarDocumentosRelatorio(contrato) {
   // Todas as solicitações de fornecimento agrupadas numa pasta só, com o número
   // da contratação (ex.: "solicitacoes-de-fornecimento-12-2026/") — pedido do usuário.
   const pastaSolicitacoes = slug(`solicitações de fornecimento ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`)
-  for (const secao of montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento)) {
+  for (const secao of montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento, contrato)) {
     documentos.push({ nome: `${pastaSolicitacoes}/${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfSolicitacaoFornecimento(secao) })
   }
 

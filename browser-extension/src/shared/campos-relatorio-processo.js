@@ -18,12 +18,13 @@ import {
   conteudoTexto,
   formatarChave,
   formatarData,
+  formatarCpfCnpj,
   formatarValor,
   indexarEntidades,
+  montarDadosAdicionais,
   montarTabelaHistoricoAnexos,
   tituloBlocoTexto,
   valorCampoDinamico,
-  valorTexto,
 } from './campos-relatorio.js'
 
 // Valor exibido de um campo de processo/sub-recurso. Além do que
@@ -65,13 +66,6 @@ function descreverPessoa(o) {
   // Membro mostra o papel (Pregoeiro, Membro/Equipe de apoio); a autoridade, o CPF.
   const complemento = o.atribuicaoDesc || rotuloCadastro(o.atribuicao) || formatarCpfCnpj(pessoa.cpfCnpj || pessoa.cpf)
   return complemento ? `${nome} (${complemento})` : String(nome)
-}
-
-function formatarCpfCnpj(valor) {
-  const d = String(valor || '').replace(/\D/g, '')
-  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
-  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5')
-  return d
 }
 
 // Comissão julgadora como na tela: "53 - Permanente - FULANO (Pregoeiro),
@@ -247,60 +241,8 @@ function montarTabelaItensProcesso(itens, p) {
   }
 }
 
-// "Dados adicionais" do processo (`camposAdicionais`, buscado pelo service
-// worker em processosadministrativo/campos-adicionais/{id}): um bloco por
-// configuração (TCE, Portal de Compras Públicas, Compras.gov.br…), só com os
-// campos preenchidos, valor como a tela mostra — opção pela descrição ("1" ->
-// "Aberto"), data/hora em dd/mm/aaaa hh:mm:ss, decimal com vírgula.
-function valorCampoAdicional(campo) {
-  const valor = campo && campo.valor
-  if (valor == null || valor === '') return ''
-  if (Array.isArray(campo.opcoes)) {
-    const valores = Array.isArray(valor) ? valor : [valor]
-    return valores
-      .map((v) => {
-        const opcao = campo.opcoes.find((o) => o && String(o.valor) === String(v))
-        if (opcao && opcao.descricao != null) return String(opcao.descricao)
-        if (v === 'true' || v === true) return 'Sim'
-        if (v === 'false' || v === false) return 'Não'
-        return String(v)
-      })
-      .join(', ')
-  }
-  if (typeof valor === 'object') return valorTexto(valor)
-  const texto = String(valor)
-  const dataHora = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/)
-  if (dataHora && /^DATE/i.test(campo.formato || '')) return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`
-  if (/^(DECIMAL|MONETARIO|MOEDA)/i.test(campo.formato || '') && !Number.isNaN(Number(texto))) return formatarValor(texto)
-  if (/^(CPF|CNPJ|CPF_CNPJ)$/i.test(campo.formato || '')) return formatarCpfCnpj(texto) || texto
-  if (texto === 'true') return 'Sim'
-  if (texto === 'false') return 'Não'
-  return texto
-}
-
 export function montarDadosAdicionaisProcesso(p) {
   return montarDadosAdicionais(p && p.camposAdicionais)
-}
-
-// Mesmos blocos pra qualquer cadastro com "Dados adicionais" (processo, ata,
-// ocorrência da ata) — formato de buscarCamposAdicionais no service worker.
-export function montarDadosAdicionais(camposAdicionais) {
-  const configuracoes = Array.isArray(camposAdicionais) ? camposAdicionais : []
-  return configuracoes
-    .map((c) => {
-      const grupos = Array.isArray(c && c.grupos) ? c.grupos : []
-      const varios = grupos.filter((g) => g && Array.isArray(g.campos) && g.campos.length).length > 1
-      const campos = grupos.flatMap((g) =>
-        (Array.isArray(g && g.campos) ? g.campos : [])
-          .map((campo) => ({
-            label: varios && g.titulo ? `${g.titulo} — ${campo.titulo}` : String(campo.titulo || ''),
-            valor: valorCampoAdicional(campo),
-          }))
-          .filter((campo) => campo.valor !== ''),
-      )
-      return { titulo: `dados adicionais — ${(c && c.descricao) || 'campos adicionais'}`, campos }
-    })
-    .filter((bloco) => bloco.campos.length)
 }
 
 // Tela "Classificando propostas" (troféu): ranking dos participantes, um

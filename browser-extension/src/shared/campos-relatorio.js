@@ -24,7 +24,14 @@ const ROTULOS_ENUM = {
   LICITACAO: 'Licitação',
   QUANTIDADE: 'Quantidade',
   VALOR: 'Valor',
+  SOLICITACAO_FORNECIMENTO: 'Solicitação de fornecimento',
+  ORDINARIO: 'Ordinário',
 }
+
+// Campos que vêm como código no registro e a tela mostra por extenso
+// ("QUANTIDADE" -> "Quantidade", "N" -> "Não").
+const CHAVES_ENUM = new Set(['origem', 'tipoEmpenho', 'tipoControleSaldo'])
+const CHAVES_SIM_NAO = new Set(['referenciaAditivo'])
 
 function rotuloEnum(valor) {
   if (typeof valor !== 'string' || !valor.trim()) return ''
@@ -56,6 +63,49 @@ function textoFundamentoLegal(f) {
   return partes.filter(Boolean).join(', ')
 }
 
+// "Nº e ano da ata de RP" da tela (616/2026). A ata do contrato
+// (`ataRegistroPrecoContratoBO`, visto ao vivo em 2026-12-14) traz `numeroAta`
+// e as datas, sem o ano solto: o ano sai da data da ata.
+function textoAtaContrato(ata) {
+  if (!ata || typeof ata !== 'object' || ata.numeroAta == null) return ''
+  const data = ata.dataAta || ata.dataAssinatura
+  const ano = ata.ano ?? ata.anoAta ?? (typeof data === 'string' && /^\d{4}/.test(data) ? data.slice(0, 4) : null)
+  return ano != null ? `${ata.numeroAta}/${ano}` : String(ata.numeroAta)
+}
+
+// "Envolve contratação para" (Saúde, Educação, Covid): só os marcados.
+function textoDestinatarios(c) {
+  const marcados = [
+    c.destinatarioSaude && 'Saúde',
+    c.destinatarioEducacao && 'Educação',
+    c.destinatarioCovid && 'Covid-19',
+  ].filter(Boolean)
+  return marcados.join(', ')
+}
+
+// "Organograma(s) autorizado(s)" como na tela: "10.001.00001 - SECRETARIA DE
+// TURISMO…". Só vem no GET contratacoes/{id} (não na listagem) — popup.js
+// completa o contrato com ele (ver completarContrato).
+function textoOrganogramasAutorizados(lista) {
+  if (!Array.isArray(lista)) return ''
+  return lista
+    .map((item) => {
+      const org = item && typeof item === 'object' && item.organograma ? item.organograma : item
+      if (!org || typeof org !== 'object') return valorTexto(org)
+      const codigo = org.numeroFormatado || org.numero
+      return codigo && org.descricao ? `${codigo} - ${org.descricao}` : valorTexto(org)
+    })
+    .filter(Boolean)
+    .join('; ')
+}
+
+// Campo de escolha da aba "Dados adicionais" (garantia, subcontratação…):
+// pode vir booleano, enum ou cadastro — formato não visto preenchido ao vivo.
+function textoOpcao(valor) {
+  if (typeof valor === 'string' && /^[A-Z0-9_]+$/.test(valor.trim())) return rotuloEnum(valor)
+  return valorTexto(valor)
+}
+
 export function montarCamposRelatorio(c) {
   const numero = formatarNumeroContrato(c)
   const tipoInstrumento = c.tipoInstrumento || {}
@@ -78,25 +128,48 @@ export function montarCamposRelatorio(c) {
     { label: 'Situação', valor: c.situacaoDesc || c.situacao || '' },
     { label: 'Objeto', valor: c.objetoContratacao || '' },
     { label: 'Fornecedor', valor: fornecedorPessoa.nome || '' },
-    { label: 'CPF/CNPJ do fornecedor', valor: fornecedorPessoa.cpfCnpj || '' },
+    { label: 'CPF/CNPJ do fornecedor', valor: formatarCpfCnpj(fornecedorPessoa.cpfCnpj) || fornecedorPessoa.cpfCnpj || '' },
     { label: 'Entidade', valor: entidade.nome || '' },
-    { label: 'CNPJ da entidade', valor: entidade.cnpj || '' },
+    { label: 'CNPJ da entidade', valor: formatarCpfCnpj(entidade.cnpj) || entidade.cnpj || '' },
     { label: 'Origem', valor: c.origemDesc || rotuloEnum(c.origem) },
     { label: 'Entidade origem do processo', valor: nomeEntidadeOrigem },
     { label: 'Processo administrativo', valor: processo.numero != null ? `${processo.numero}/${processo.ano ?? ''}` : '' },
+    { label: 'Nº e ano da ata de RP', valor: textoAtaContrato(c.ataRegistroPrecoContratoBO) },
+    { label: 'Contrato multientidade', valor: simNao(c.contratoUnico) },
     { label: 'Forma de contratação', valor: rotuloEnum(c.formaContratacao || origemProcesso.tipoContratacao) },
     { label: 'Modalidade', valor: origemProcesso.descricaoModalidade || '' },
     { label: 'Fundamento legal', valor: textoFundamentoLegal(c.fundamentacaoLegal) },
     { label: 'Nº/ano da licitação', valor: licitacao },
     { label: 'Tipo de objeto', valor: (c.tipoObjeto && (c.tipoObjeto.descricao || c.tipoObjeto.tipoDescricao)) || '' },
+    { label: 'Convênio', valor: valorTexto(c.numeroConvenio) },
     { label: 'Controlar saldo por', valor: rotuloEnum(c.tipoControleSaldo) },
     { label: 'Controlar itens por organograma', valor: simNao(c.controlaSaldoOrganograma) },
     { label: 'Orçamento sigiloso', valor: simNao(c.orcamentoSigiloso) },
+    { label: 'Controlar saldo por aditivo de prazo e acréscimo', valor: simNao(c.controlarSaldoIndividualAditivos) },
+    { label: 'Itens com valor unitário zerado', valor: simNao(c.habilitaItensValorUnitarioZerado) },
+    { label: 'Envolve contratação para', valor: textoDestinatarios(c) },
     { label: 'Data de assinatura', valor: formatarData(c.dataAssinatura) },
     { label: 'Início da vigência', valor: formatarData(c.dataInicioVigencia) },
     { label: 'Fim da vigência', valor: formatarData(c.dataFimVigencia) },
     { label: 'Quantidade de dias', valor: quantidadeDeDias(c.dataInicioVigencia, c.dataFimVigencia) },
     { label: 'Vigência por prazo indeterminado', valor: simNao(c.vigenciaIndeterminada) },
+    { label: 'Nova data de vigência', valor: formatarData(c.dataNovaVigenciaFinal) },
+    { label: 'Organograma(s) autorizado(s)', valor: textoOrganogramasAutorizados(c.organogramasAutorizados) },
+    // Aba "Dados adicionais" do cadastro da contratação (mesmos nomes da tela).
+    { label: 'Categoria do processo', valor: rotuloEnum(c.categoriaProcesso) },
+    { label: 'Número de parcelas', valor: valorTexto(c.numeroParcela) },
+    { label: 'Valor da parcela (R$)', valor: formatarValor(c.valorParcela) },
+    { label: 'Prazo de entrega/execução', valor: valorTexto(c.prazoEntrega) },
+    { label: 'Condição de pagamento', valor: valorTexto(c.formaPagamento) },
+    { label: 'Fornecimento imediato', valor: textoOpcao(c.fornecimentoImediato) },
+    { label: 'Multa rescisória (R$)', valor: formatarValor(c.multaRescisoria) },
+    { label: 'Multa por inadimplência (R$)', valor: formatarValor(c.multaInadimplencia) },
+    { label: 'Tipo de garantia', valor: textoOpcao(c.tipoGarantia) },
+    { label: 'Previsão de subcontratação', valor: textoOpcao(c.previsaoSubcontratacao) },
+    { label: 'Previsão de cessão contratual', valor: textoOpcao(c.previsaoCessaoContratual) },
+    { label: 'Observações', valor: valorTexto(c.observacao) },
+    { label: 'Nº sequencial da contratação no PNCP', valor: valorTexto(c.numeroSequencialContratacaoPncp) },
+    { label: 'Ano da contratação no PNCP', valor: valorTexto(c.anoContratacaoPncp) },
     { label: 'Valor original (R$)', valor: formatarValor(c.valorOriginal) },
     { label: 'Valor de aditivos (R$)', valor: formatarValor(c.valorAditivos) },
     { label: 'Valor de solicitações de fornecimento (R$)', valor: formatarValor(c.valorSolFornec) },
@@ -158,7 +231,9 @@ const CAMPOS_ITEM = [
   // confirmados ao vivo — o item do contrato 185/2026 não trazia nenhum dos
   // dois). Saldo (QTD) é `saldoItemContrato`, confirmado ao vivo (2026-10-29).
   { header: 'Marca', chaves: ['marca'], opcional: true },
-  { header: 'Lote', chaves: ['lote'], opcional: true },
+  // Item do contrato traz `descricaoLote` ("Lote 1") e `numeroLote` (visto ao
+  // vivo no contrato 718/2026, 2026-12-14).
+  { header: 'Lote', chaves: ['descricaoLote', 'lote', 'numeroLote'], opcional: true },
   { header: 'Quantidade', chaves: ['qtdItem', 'quantidade', 'qtde', 'qtd'] },
   { header: 'Saldo (QTD)', chaves: ['saldoItemContrato'], opcional: true },
   {
@@ -284,8 +359,19 @@ function montarSecoesAlteracao(registros, rotulo) {
 // tabela própria logo abaixo dos campos (mesmas colunas fixas dos itens de
 // contrato/aditivo, ver montarTabelaItens); `itens` e `recebimentos` (este com
 // documento próprio, ver montarSecoesRecebimentos) não entram como campo.
-export function montarSecoesSolicitacoesFornecimento(solicitacoes) {
+// `contrato` (opcional) completa o que a tela "Editando solicitação de
+// fornecimento" mostra e a listagem não traz: processo administrativo e ata de
+// RP de origem, que são os do próprio contrato.
+export function montarSecoesSolicitacoesFornecimento(solicitacoes, contrato = null) {
   if (!Array.isArray(solicitacoes) || !solicitacoes.length) return []
+
+  const processo = (contrato && contrato.processoAdministrativo) || {}
+  const camposOrigem = contrato
+    ? [
+        { label: 'Processo administrativo', valor: processo.numero != null ? `${processo.numero}/${processo.ano ?? ''}` : '' },
+        { label: 'Ata de RP', valor: textoAtaContrato(contrato.ataRegistroPrecoContratoBO) },
+      ].filter((campo) => campo.valor)
+    : []
 
   return solicitacoes.map((raw, index) => {
     const numero = (raw && (raw.numeroAno || (raw.numero != null ? String(raw.numero) : null))) || null
@@ -293,18 +379,68 @@ export function montarSecoesSolicitacoesFornecimento(solicitacoes) {
     // fornecimento 197/2026" pra solicitação 197 de 2026 (sem a palavra
     // "relatório").
     const titulo = `solicitação de fornecimento ${numero ?? index + 1}`
-    const { itens, recebimentos: _recebimentos, historico, anulacoes, ...demaisCampos } = raw || {}
-    const campos = camposDinamicos(demaisCampos, raw)
+    const {
+      itens,
+      recebimentos: _recebimentos,
+      historico,
+      anulacoes,
+      despesas,
+      camposAdicionais,
+      ...demaisCampos
+    } = raw || {}
+    const campos = [...camposDinamicos(demaisCampos, raw), ...camposOrigem]
     const tabelaItens = montarTabelaItens(itens)
     return {
       titulo,
       campos,
       tabelaItens,
+      // Aba "Despesas" da solicitação (solicitacoesfornecimento/{id}/despesas).
+      tabelaDespesas: montarTabelaDespesas(despesas),
+      dadosAdicionais: montarDadosAdicionais(camposAdicionais),
       tabelaHistorico: montarTabelaHistorico(historico),
       anulacoes: montarAnulacoes(anulacoes),
       tabelaItensAnulados: montarTabelaItensAnulados(anulacoes),
     }
   })
+}
+
+// Despesa como a tela mostra: "Desp. 918 Manutenção - Desenvolvimento
+// Econômico - 10.002.23.691.0102.2554.3.3.90.30.00 / 1.759.0000.2117 - Fundo
+// Municipal de Desenvolvimento". Campos vistos ao vivo (2026-12-14) em
+// contratacoes/{id}/despesas e solicitacoesfornecimento/{id}/despesas:
+// `despesa.{numeroDespesa, descricao, mascaraFormatada, recursoContabil}`.
+// Despesa sem nada disso cai no valorTexto (JSON cru, pra conferência).
+export function textoDespesa(despesa) {
+  if (!despesa || typeof despesa !== 'object') return valorTexto(despesa)
+  const numero = despesa.numeroDespesa ?? despesa.numero
+  const principal = [numero != null ? `Desp. ${numero}` : '', despesa.descricao || ''].filter(Boolean).join(' ')
+  const comMascara = [principal, despesa.mascaraFormatada].filter(Boolean).join(' - ')
+  const r = despesa.recursoContabil
+  const recurso = r && typeof r === 'object' ? [r.numeroFormatado || r.numero, r.descricao].filter(Boolean).join(' - ') : ''
+  const texto = recurso ? `${comMascara} / ${recurso}` : comMascara
+  return texto || valorTexto(despesa)
+}
+
+function exercicioDespesa(raw) {
+  const p = raw && (raw.parametroExercicio || (raw.despesa && raw.despesa.paramExerc))
+  return p && typeof p === 'object' && p.exercicio != null ? String(p.exercicio) : ''
+}
+
+// Colunas da grade "Despesas" da tela (contrato e solicitação).
+const COLUNAS_DESPESAS = ['Exercício', 'Despesa', 'Distribuição (R$)', 'Valor estimado (R$)', 'Saldo despesa (R$)']
+
+export function montarTabelaDespesas(despesas) {
+  if (!Array.isArray(despesas) || !despesas.length) return { colunas: [], linhas: [] }
+  return {
+    colunas: COLUNAS_DESPESAS,
+    linhas: despesas.map((raw) => [
+      exercicioDespesa(raw),
+      textoDespesa(raw && raw.despesa),
+      formatarValor(raw && raw.valorDistribuidoDespesas),
+      formatarValor(raw && raw.valorEstimado),
+      formatarValor(raw && raw.saldoDespesa),
+    ]),
+  }
 }
 
 // Tabela final com TODOS os itens anulados da solicitação (pedido do usuário,
@@ -465,6 +601,7 @@ export function montarSecoesInteracoesContabilidade(interacoes, fornecedorContra
       // `desdobramento` (ver enriquecerNumerosDespesa).
       if (chave === 'desdobramento') {
         campos.push({ label: 'Despesa', valor: valorNumeroDespesa(valor) })
+        campos.push({ label: 'Descrição da despesa', valor: valorDescricaoDespesa(valor) })
         campos.push({ label: 'Recurso', valor: valorRecursoDespesa(valor) })
         campos.push({ label: 'Número/ano do empenho', valor: valorNumeroEmpenho(raw) })
         campos.push(...camposLinhasInteracao(raw))
@@ -549,14 +686,45 @@ export function tituloDespesas(c) {
   return `despesas ${tituloContrato(c)}`
 }
 
+// Cada despesa com as colunas da tela "Despesas" (exercício, despesa,
+// distribuição, valor estimado, saldo) e a entidade pelo nome; o resto que a
+// API devolver segue como campo genérico. `contratacao` é o próprio contrato e
+// `entidadeParticipante` é só o vínculo interno (id + total das solicitações),
+// por isso ficam de fora.
+const CHAVES_DESPESA_TRATADAS = new Set([
+  'contratacao',
+  'despesa',
+  'parametroExercicio',
+  'valorDistribuidoDespesas',
+  'valorEstimado',
+  'saldoDespesa',
+  'entidade',
+  'entidadeParticipante',
+  'dataHoraConsultaSaldoContabil',
+])
+
 export function montarDocumentoDespesas(c) {
   const despesas = Array.isArray(c.despesas) ? c.despesas : []
+  const entidades = indexarEntidades(c)
   return {
     titulo: tituloDespesas(c),
-    blocos: despesas.map((raw, index) => ({
-      titulo: `despesa ${(raw && raw.numero) ?? index + 1}`,
-      campos: camposDinamicos(raw, raw),
-    })),
+    blocos: despesas.map((raw, index) => {
+      const despesa = (raw && raw.despesa) || {}
+      const demais = Object.fromEntries(Object.entries(raw || {}).filter(([chave]) => !CHAVES_DESPESA_TRATADAS.has(chave)))
+      return {
+        titulo: `despesa ${despesa.numeroDespesa ?? (raw && raw.numero) ?? index + 1}`,
+        campos: [
+          { label: 'Exercício', valor: exercicioDespesa(raw) },
+          { label: 'Despesa', valor: textoDespesa(raw && raw.despesa) },
+          { label: 'Entidade', valor: raw && raw.entidade ? valorCampoDinamico('entidade', raw.entidade, { entidades }) : '' },
+          { label: 'Distribuição (R$)', valor: formatarValor(raw && raw.valorDistribuidoDespesas) },
+          { label: 'Valor estimado (R$)', valor: formatarValor(raw && raw.valorEstimado) },
+          { label: 'Saldo despesa (R$)', valor: formatarValor(raw && raw.saldoDespesa) },
+          { label: 'Consulta do saldo contábil', valor: formatarDataHora(raw && raw.dataHoraConsultaSaldoContabil) },
+          ...camposDinamicos(demais, raw),
+        ],
+      }
+    }),
   }
 }
 
@@ -692,7 +860,9 @@ export function conteudoTexto(valor) {
 function camposDinamicos(campos, raw) {
   const contexto = { entidades: indexarEntidades(raw) }
   return Object.entries(campos || {}).flatMap(([chave, valor]) => {
-    const campo = { label: formatarChave(chave), valor: valorCampoDinamico(chave, valor, contexto) }
+    // Valor em reais (`vlTotalSolFornec`, `valorAditivo`…) como a tela: 39.720,00.
+    const monetario = /^(vl|valor)[A-Z]/.test(chave) && typeof valor === 'number'
+    const campo = { label: formatarChave(chave), valor: monetario ? formatarValor(valor) : valorCampoDinamico(chave, valor, contexto) }
     const codigo = ehChaveOrganograma(chave) ? codigoOrganograma(valor) : ''
     return codigo ? [campo, { label: 'Código do organograma', valor: codigo }] : [campo]
   })
@@ -730,7 +900,67 @@ function formatarPeriodo(inicio, fim) {
   return ''
 }
 
+// Rótulos das telas do Contratos (conferidas no contrato 718/2026,
+// 2026-12-14) pras chaves cruas que os documentos mostram por inteiro —
+// publicação, texto, solicitação de fornecimento, interação contábil. Só
+// chaves sem ambiguidade entre esses cadastros; o resto segue o padrão de
+// separar as palavras da chave.
+const ROTULOS_CAMPOS = {
+  // Publicação
+  dataPublicacao: 'Data',
+  fonteDivulgacao: 'Meio de divulgação',
+  veiculoPublicacao: 'Veículo de publicação',
+  nroPublicacao: 'Número',
+  tipoPublicacaoContrato: 'Tipo',
+  campoAdicional: 'Dados adicionais',
+  // Texto
+  titulo: 'Título',
+  referencia: 'Referência (código)',
+  referenciaDesc: 'Referência',
+  modeloDocumento: 'Modelo',
+  conteudo: 'Conteúdo',
+  // Solicitação de fornecimento
+  numeroAno: 'Nº e ano da solicitação',
+  dataSolicitacao: 'Data da solicitação',
+  entidadeContrato: 'Entidade gestora',
+  nomeSolicitante: 'Solicitante',
+  nomeFornecedor: 'Nome do fornecedor',
+  localEntrega: 'Local da entrega',
+  prazoEntrega: 'Prazo de entrega',
+  referenciaAditivo: 'Referente a aditivo?',
+  objetoContratacao: 'Objeto da contratação',
+  tipoObjeto: 'Tipo de objeto',
+  tipoControleSaldo: 'Controlar saldo por',
+  qtdTotalSolFornec: 'Quantidade total solicitada',
+  vlTotalSolFornec: 'Valor total da solicitação',
+  vlTotalRecebimento: 'Valor total recebido',
+  vlTotalAnulacaoRecebimento: 'Valor total de anulações de recebimento',
+  vlTotalAnulacaoSoLFornecimento: 'Valor total de anulações da solicitação',
+  utilizaAutorizacaoSolicitacao: 'Utiliza autorização da solicitação',
+  hasInteracao: 'Possui interação contábil',
+  repactuacao: 'Repactuação',
+  numeroAnoInteracao: 'Nº e ano na interação',
+  // Interação contábil
+  dataReferencia: 'Data de referência',
+  tipoAcao: 'Tipo de ação (código)',
+  tipoAcaoDesc: 'Tipo de ação',
+  tipoEmpenho: 'Tipo do empenho',
+  entidadeEmpenho: 'Entidade do empenho',
+  valorTotalIntegrar: 'Valor total a integrar',
+  solicitacaoFornecimento: 'Solicitação de fornecimento',
+  // Comuns
+  contratacao: 'Contratação',
+  numero: 'Número',
+  situacao: 'Situação (código)',
+  situacaoDesc: 'Situação',
+  observacao: 'Observação',
+  arquivos: 'Anexos',
+  ano: 'Ano',
+  id: 'Id',
+}
+
 export function formatarChave(chave) {
+  if (Object.prototype.hasOwnProperty.call(ROTULOS_CAMPOS, chave)) return ROTULOS_CAMPOS[chave]
   return chave.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase())
 }
 
@@ -829,17 +1059,41 @@ function valorDesdobramento(valor) {
 function valorNumeroDespesa(valor) {
   const lista = Array.isArray(valor) ? valor : [valor]
   return lista
-    .map((item) => (item && typeof item === 'object' && item.despesa ? item.despesa.numero : null))
+    .map((item) => (item && typeof item === 'object' && item.despesa ? item.despesa.numero ?? item.despesa.numeroDespesa : null))
     .filter((v) => v != null)
     .join(', ')
 }
 
-// Recurso da despesa (ex.: "1.500.1001.0500") — `despesa.recurso`, injetado
-// por popup.js junto com o número da despesa; em branco quando não veio.
+// Descrição e máscara da despesa, como na grade da tela "Editando dados para
+// interações" ("Manutenção - Desenvolvimento Econômico -
+// 10.002.23.691.0102.2554.3.3.90.30.00"). Vem no detalhe da interação
+// (`despesa.descricao`/`mascaraFormatada`, visto ao vivo em 2026-12-14).
+function valorDescricaoDespesa(valor) {
+  const lista = Array.isArray(valor) ? valor : [valor]
+  return lista
+    .map((item) => {
+      const d = item && typeof item === 'object' ? item.despesa : null
+      return d && typeof d === 'object' ? [d.descricao, d.mascaraFormatada].filter(Boolean).join(' - ') : ''
+    })
+    .filter(Boolean)
+    .join(', ')
+}
+
+// Recurso da despesa (ex.: "1.500.1001.0500 - MDE") — `despesa.recurso`,
+// injetado por popup.js junto com o número da despesa, ou o
+// `despesa.recursoContabil` do detalhe; a descrição vem do recursoContabil
+// quando houver. Em branco quando não veio nenhum dos dois.
 function valorRecursoDespesa(valor) {
   const lista = Array.isArray(valor) ? valor : [valor]
   return lista
-    .map((item) => (item && typeof item === 'object' && item.despesa ? item.despesa.recurso : null))
+    .map((item) => {
+      const d = item && typeof item === 'object' ? item.despesa : null
+      if (!d || typeof d !== 'object') return null
+      const rc = d.recursoContabil && typeof d.recursoContabil === 'object' ? d.recursoContabil : null
+      const numero = d.recurso ?? (rc ? rc.numeroFormatado || rc.numero : null)
+      if (numero == null) return null
+      return rc && rc.descricao ? `${numero} - ${rc.descricao}` : String(numero)
+    })
     .filter((v) => v != null)
     .join(', ')
 }
@@ -1093,6 +1347,8 @@ function nomeEntidade(valor, entidades) {
 // `contexto.entidades` vem de indexarEntidades (opcional — sem ele, entidade
 // só com id fica como JSON cru).
 export function valorCampoDinamico(chave, valor, contexto = {}) {
+  if (CHAVES_ENUM.has(chave) && typeof valor === 'string' && /^[A-Z][A-Z0-9_]*$/.test(valor)) return rotuloEnum(valor)
+  if (CHAVES_SIM_NAO.has(chave) && (valor === 'S' || valor === 'N')) return valor === 'S' ? 'Sim' : 'Não'
   if (ehChaveEntidade(chave) && valor && typeof valor === 'object' && !Array.isArray(valor)) {
     const nome = nomeEntidade(valor, contexto.entidades)
     if (nome != null) return nome
@@ -1129,4 +1385,64 @@ export function formatarValor(v) {
   const n = Number(v)
   if (Number.isNaN(n)) return String(v)
   return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+export function formatarCpfCnpj(valor) {
+  const d = String(valor || '').replace(/\D/g, '')
+  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
+  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5')
+  return d
+}
+
+// "Dados adicionais" do processo (`camposAdicionais`, buscado pelo service
+// worker em processosadministrativo/campos-adicionais/{id}): um bloco por
+// configuração (TCE, Portal de Compras Públicas, Compras.gov.br…), só com os
+// campos preenchidos, valor como a tela mostra — opção pela descrição ("1" ->
+// "Aberto"), data/hora em dd/mm/aaaa hh:mm:ss, decimal com vírgula.
+export function valorCampoAdicional(campo) {
+  const valor = campo && campo.valor
+  if (valor == null || valor === '') return ''
+  if (Array.isArray(campo.opcoes)) {
+    const valores = Array.isArray(valor) ? valor : [valor]
+    return valores
+      .map((v) => {
+        const opcao = campo.opcoes.find((o) => o && String(o.valor) === String(v))
+        if (opcao && opcao.descricao != null) return String(opcao.descricao)
+        if (v === 'true' || v === true) return 'Sim'
+        if (v === 'false' || v === false) return 'Não'
+        return String(v)
+      })
+      .join(', ')
+  }
+  if (typeof valor === 'object') return valorTexto(valor)
+  const texto = String(valor)
+  const dataHora = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/)
+  if (dataHora && /^DATE/i.test(campo.formato || '')) return `${dataHora[3]}/${dataHora[2]}/${dataHora[1]}${dataHora[4] ? ` ${dataHora[4]}` : ''}`
+  if (/^(DECIMAL|MONETARIO|MOEDA)/i.test(campo.formato || '') && !Number.isNaN(Number(texto))) return formatarValor(texto)
+  if (/^(CPF|CNPJ|CPF_CNPJ)$/i.test(campo.formato || '')) return formatarCpfCnpj(texto) || texto
+  // SELECT sem lista de opções no registro (TCE do Contratos: "NAO"/"SIM").
+  if (texto === 'true' || texto === 'SIM') return 'Sim'
+  if (texto === 'false' || texto === 'NAO') return 'Não'
+  return texto
+}
+
+// Mesmos blocos pra qualquer cadastro com "Dados adicionais" (processo, ata,
+// ocorrência da ata) — formato de buscarCamposAdicionais no service worker.
+export function montarDadosAdicionais(camposAdicionais) {
+  const configuracoes = Array.isArray(camposAdicionais) ? camposAdicionais : []
+  return configuracoes
+    .map((c) => {
+      const grupos = Array.isArray(c && c.grupos) ? c.grupos : []
+      const varios = grupos.filter((g) => g && Array.isArray(g.campos) && g.campos.length).length > 1
+      const campos = grupos.flatMap((g) =>
+        (Array.isArray(g && g.campos) ? g.campos : [])
+          .map((campo) => ({
+            label: varios && g.titulo ? `${g.titulo} — ${campo.titulo}` : String(campo.titulo || ''),
+            valor: valorCampoAdicional(campo),
+          }))
+          .filter((campo) => campo.valor !== ''),
+      )
+      return { titulo: `dados adicionais — ${(c && c.descricao) || 'campos adicionais'}`, campos }
+    })
+    .filter((bloco) => bloco.campos.length)
 }
