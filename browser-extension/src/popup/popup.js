@@ -17,6 +17,10 @@ const incluirContratacoesEl = document.getElementById('incluirContratacoes')
 const opcaoAtasEl = document.getElementById('opcaoAtas')
 const incluirAtasEl = document.getElementById('incluirAtas')
 
+// Envio para a Central desativado a pedido do usuário (2026-12-15): o popup
+// mostra só o "Gerar PDF". Trocar para `true` traz o botão "Enviar" de volta.
+const ENVIO_ATIVO = false
+
 const ICONE_ENVIAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>`
 const ICONE_PDF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>`
 const ICONE_BUSCA = buscarIconeEl.innerHTML
@@ -84,11 +88,13 @@ function renderCandidatos(lista) {
 
     const acoes = div.querySelector('.acoes')
 
-    const btnEnviar = document.createElement('button')
-    btnEnviar.className = 'btn btn-secundario'
-    btnEnviar.innerHTML = `${ICONE_ENVIAR}<span>Enviar</span>`
-    btnEnviar.addEventListener('click', () => enviar(c, btnEnviar))
-    acoes.appendChild(btnEnviar)
+    if (ENVIO_ATIVO) {
+      const btnEnviar = document.createElement('button')
+      btnEnviar.className = 'btn btn-secundario'
+      btnEnviar.innerHTML = `${ICONE_ENVIAR}<span>Enviar</span>`
+      btnEnviar.addEventListener('click', () => enviar(c, btnEnviar))
+      acoes.appendChild(btnEnviar)
+    }
 
     const btnPdf = document.createElement('button')
     btnPdf.className = 'btn btn-secundario'
@@ -749,11 +755,13 @@ function renderProcessos(lista, aproximado) {
     const acoes = document.createElement('div')
     acoes.className = 'acoes'
 
-    const btnEnviar = document.createElement('button')
-    btnEnviar.className = 'btn btn-secundario'
-    btnEnviar.innerHTML = `${ICONE_ENVIAR}<span>Enviar</span>`
-    btnEnviar.addEventListener('click', () => enviarProcesso(p, btnEnviar))
-    acoes.appendChild(btnEnviar)
+    if (ENVIO_ATIVO) {
+      const btnEnviar = document.createElement('button')
+      btnEnviar.className = 'btn btn-secundario'
+      btnEnviar.innerHTML = `${ICONE_ENVIAR}<span>Enviar</span>`
+      btnEnviar.addEventListener('click', () => enviarProcesso(p, btnEnviar))
+      acoes.appendChild(btnEnviar)
+    }
 
     const btnPdf = document.createElement('button')
     btnPdf.className = 'btn btn-secundario'
