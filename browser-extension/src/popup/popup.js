@@ -9,6 +9,8 @@ const buscarIconeEl = document.getElementById('buscarIcone')
 const buscarTextoEl = document.getElementById('buscarTexto')
 const statusComprasEl = document.getElementById('statusCompras')
 const statusComprasTextoEl = document.getElementById('statusComprasTexto')
+const statusEntidadeEl = document.getElementById('statusEntidade')
+const statusComprasEntidadeEl = document.getElementById('statusComprasEntidade')
 const resultadoProcessoEl = document.getElementById('resultadoProcesso')
 const opcoesProcessoEl = document.getElementById('opcoesProcesso')
 const incluirContratacoesEl = document.getElementById('incluirContratacoes')
@@ -25,8 +27,17 @@ function mostrarMsg(texto, tipo) {
   msgEl.className = `msg ${tipo || ''}`
 }
 
+// Nome da entidade conectada, na segunda linha do status. Sem nome (ainda não
+// lido da página) a linha some, em vez de mostrar algo errado.
+function mostrarEntidade(el, nome) {
+  el.textContent = nome || ''
+  el.hidden = !nome
+}
+
 async function atualizarStatus() {
   const resp = await chrome.runtime.sendMessage({ type: 'status' })
+  mostrarEntidade(statusEntidadeEl, resp && resp.conectado && resp.entidade)
+  mostrarEntidade(statusComprasEntidadeEl, resp && resp.comprasConectado && resp.comprasEntidade)
   if (resp && resp.conectado) {
     statusEl.className = 'status ok'
     statusTextoEl.textContent = 'Conectado à sessão do Betha Contratos'
@@ -1002,3 +1013,8 @@ buscarBtn.addEventListener('click', async () => {
 })
 
 atualizarStatus()
+// O painel dentro da página do Betha não recarrega ao ser reaberto: sem isto,
+// trocar de entidade deixaria o nome anterior na tela.
+chrome.storage.onChanged.addListener((_mudancas, area) => {
+  if (area === 'session') atualizarStatus()
+})

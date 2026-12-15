@@ -75,7 +75,9 @@ anexos dela.
 Pra funcionar, abra `compras.betha.cloud`, faça login e navegue por qualquer tela (é assim que a
 extensão captura a sessão). **No Compras o ano do processo é o exercício da sessão**: o popup mostra
 o exercício conectado, e pedir "45/2026" com a sessão em outro exercício dá um aviso — troque o
-exercício no Compras antes. Endpoints e filtro vêm do projeto irmão Delta Intelligence (ver
+exercício no Compras antes. O popup mostra também o **nome da entidade** conectada em cada sistema, lido da
+barra superior da própria página do Betha (leva alguns segundos para aparecer após entrar ou trocar de
+entidade). Endpoints e filtro vêm do projeto irmão Delta Intelligence (ver
 `browser-extension/src/shared/constants.js` e `buscarProcessos` no `service-worker.js`).
 
 ## Comandos úteis
