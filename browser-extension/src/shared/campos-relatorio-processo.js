@@ -15,6 +15,9 @@
 // sub-recurso mostram TODOS os campos.
 import {
   MENSAGEM_SEM_TEXTOS,
+  MENSAGEM_SEM_DESPESAS,
+  MENSAGEM_SEM_HISTORICO,
+  MENSAGEM_SEM_PUBLICACOES,
   conteudoTexto,
   formatarChave,
   formatarData,
@@ -263,7 +266,11 @@ export function montarDadosAdicionaisProcesso(p) {
 // valor/percentual e situação.
 export function montarDocumentoClassificacao(p) {
   const linhas = subrecurso(p, 'classificacoes')
-  if (!linhas.length) return null
+  // Sem classificação (ex.: dispensa, ou julgamento ainda não feito): o
+  // documento sai mesmo assim, só com o aviso.
+  if (!linhas.length) {
+    return { chave: 'classificacoes', titulo: `classificação do ${tituloProcesso(p)}`, vazio: MENSAGEM_SEM_CLASSIFICACAO, blocos: [] }
+  }
   const grupos = []
   for (const l of linhas) {
     let grupo = grupos.find((g) => g.nome === l.grupo)
@@ -345,22 +352,42 @@ function tituloSolicitacaoCompra(raw, index) {
 // datas) — cruas, sairiam como JSON.
 const LISTAS_DA_SESSAO = ['sessaoJulgamentoAndamento', 'sessaoJulgamentoMembro', 'sessaoJulgamentoParticipante', 'sessaoJulgamentoOutrosPresentes']
 
+// Todo documento com `vazio` sai sempre, mesmo sem registros (aí só com o
+// aviso) — pedido do usuário, 2026-12-11: todos os relatórios gerados. As
+// atas de registro de preço ficam de fora: só fazem sentido em processo de
+// registro de preço, e aí a pasta delas já sai com o aviso MENSAGEM_SEM_ATAS.
 export const SUBRECURSOS_EM_DOCUMENTO = [
-  { chave: 'solicitacoescompra', rotulo: 'solicitações de compra', singular: 'solicitação de compra' },
-  { chave: 'pareceres', rotulo: 'pareceres', singular: 'parecer' },
-  { chave: 'sessoesjulgamento', rotulo: 'sessões de julgamento', singular: 'sessão de julgamento', ocultar: LISTAS_DA_SESSAO },
-  { chave: 'interposicoes', rotulo: 'interposições de recurso', singular: 'interposição de recurso' },
-  { chave: 'atassessao', rotulo: 'atas das sessões de julgamento', singular: 'ata da sessão' },
-  { chave: 'atosfinais', rotulo: 'atos finais', singular: 'ato final' },
-  { chave: 'despesas', rotulo: 'despesas', singular: 'despesa' },
-  { chave: 'historico', rotulo: 'histórico', singular: 'registro' },
-  { chave: 'publicacoes', rotulo: 'publicações', singular: 'publicação' },
-  { chave: 'impugnacoes', rotulo: 'impugnações', singular: 'impugnação' },
-  { chave: 'documentosexigidos', rotulo: 'documentos exigidos', singular: 'documento exigido' },
-  { chave: 'convidados', rotulo: 'convidados', singular: 'convidado' },
+  { chave: 'solicitacoescompra', rotulo: 'solicitações de compra', singular: 'solicitação de compra', vazio: 'Sem solicitações de compra vinculadas' },
+  { chave: 'pareceres', rotulo: 'pareceres', singular: 'parecer', vazio: 'Sem pareceres cadastrados' },
+  {
+    chave: 'sessoesjulgamento',
+    rotulo: 'sessões de julgamento',
+    singular: 'sessão de julgamento',
+    ocultar: LISTAS_DA_SESSAO,
+    vazio: 'Sem sessões de julgamento cadastradas',
+  },
+  { chave: 'interposicoes', rotulo: 'interposições de recurso', singular: 'interposição de recurso', vazio: 'Sem interposições de recurso cadastradas' },
+  { chave: 'atassessao', rotulo: 'atas das sessões de julgamento', singular: 'ata da sessão', vazio: 'Sem atas das sessões de julgamento cadastradas' },
+  { chave: 'atosfinais', rotulo: 'atos finais', singular: 'ato final', vazio: 'Sem atos finais cadastrados' },
+  { chave: 'despesas', rotulo: 'despesas', singular: 'despesa', vazio: MENSAGEM_SEM_DESPESAS },
+  { chave: 'historico', rotulo: 'histórico', singular: 'registro', vazio: MENSAGEM_SEM_HISTORICO },
+  { chave: 'publicacoes', rotulo: 'publicações', singular: 'publicação', vazio: MENSAGEM_SEM_PUBLICACOES },
+  { chave: 'impugnacoes', rotulo: 'impugnações', singular: 'impugnação', vazio: 'Sem impugnações cadastradas' },
+  { chave: 'documentosexigidos', rotulo: 'documentos exigidos', singular: 'documento exigido', vazio: 'Sem documentos exigidos cadastrados' },
+  { chave: 'convidados', rotulo: 'convidados', singular: 'convidado', vazio: 'Sem convidados cadastrados' },
   { chave: 'atas', rotulo: 'atas de registro de preços', singular: 'ata', ocultar: ['itensAta', 'ocorrencias', 'ocorrenciaProrrogacaoQuantitativo'] },
   { chave: 'textos', rotulo: 'textos', singular: 'texto', vazio: MENSAGEM_SEM_TEXTOS },
 ]
+
+// Avisos das tabelas e documentos do processo que vêm vazios.
+export const MENSAGEM_SEM_PARTICIPANTES = 'Nenhum participante cadastrado para este processo'
+export const MENSAGEM_SEM_CLASSIFICACAO = 'Sem classificação de propostas registrada'
+export const MENSAGEM_SEM_OCORRENCIAS_ATA = 'Nenhuma ocorrência cadastrada para esta ata'
+
+// Aviso da tabela `rotulo` (Itens, Lotes…) sem registros.
+export function mensagemSemRegistrosTabela(rotulo) {
+  return `Sem registros em "${rotulo}"`
+}
 
 // Histórico do processo (tela "Histórico" do Compras) — trilha de auditoria:
 // cada mudança de situação com data/hora, quem registrou, situação anterior e
@@ -648,13 +675,14 @@ function nomeParticipante(raw) {
 // Documento só com os participantes do processo: um bloco por participante
 // (todos os campos) seguido de um bloco por proposta dele — as propostas vêm
 // de `subrecursos.propostas`, marcadas com `participanteId` pelo service worker
-// (ver buscarPropostasParticipantes). Devolve null sem participantes.
+// (ver buscarPropostasParticipantes). Sem participantes, `blocos` vem vazio e o
+// documento avisa.
 export function montarDocumentoParticipantes(p) {
   const documentos = montarDocumentosParticipantesIndividuais(p)
-  if (!documentos.length) return null
   return {
     chave: 'participantes',
     titulo: `participantes do ${tituloProcesso(p)}`,
+    vazio: MENSAGEM_SEM_PARTICIPANTES,
     blocos: documentos.flatMap((documento) => documento.blocos),
   }
 }

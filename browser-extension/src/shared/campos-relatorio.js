@@ -676,6 +676,33 @@ export function montarDocumentoPublicacoes(c) {
   }
 }
 
+// Todo relatório sai sempre (pedido do usuário, 2026-12-11): sem registros, a
+// seção da tela e o documento aparecem com um aviso em vez de sumirem, pra
+// ficar explícito que a Central consultou e não havia nada cadastrado.
+export const MENSAGEM_SEM_PUBLICACOES = 'Sem publicações cadastradas'
+export const MENSAGEM_SEM_ITENS = 'Sem itens vinculados'
+export const MENSAGEM_SEM_ITENS_CONTRATO = 'O contrato não tem itens cadastrados'
+export const MENSAGEM_SEM_HISTORICO = 'Sem histórico registrado'
+export const MENSAGEM_SEM_ANULACOES = 'Sem anulações registradas'
+
+// Coleções do contrato que viram um documento POR REGISTRO (cada aditivo, cada
+// solicitação…). Sem nenhum registro, sai um único documento
+// "<rótulo> contrato X" só com o aviso.
+export const COLECOES_CONTRATO = {
+  aditivos: { rotulo: 'aditivos', vazio: 'Sem aditivos cadastrados' },
+  apostilamentos: { rotulo: 'apostilamentos', vazio: 'Sem apostilamentos cadastrados' },
+  rescisoes: { rotulo: 'rescisões', vazio: 'Sem rescisões cadastradas' },
+  suspensoes: { rotulo: 'suspensões', vazio: 'Sem suspensões cadastradas' },
+  outrasAlteracoes: { rotulo: 'outras alterações', vazio: 'Sem outras alterações contratuais' },
+  solicitacoesFornecimento: { rotulo: 'solicitações de fornecimento', vazio: 'Sem solicitações de fornecimento vinculadas' },
+  interacoesContabilidade: { rotulo: 'interações contábeis', vazio: 'Sem interações contábeis vinculadas' },
+  recebimentos: { rotulo: 'recebimentos', vazio: 'Sem recebimentos registrados' },
+}
+
+export function tituloColecaoVazia(chave, c) {
+  return `${COLECOES_CONTRATO[chave].rotulo} ${tituloContrato(c)}`
+}
+
 // Documento "despesas contrato 12/2026" — as despesas vinculadas ao contrato
 // (tela "Despesas" do Betha, contratacoes/{id}/despesas), um bloco por
 // despesa com TODOS os campos que a API devolveu. Gerado sempre, um por

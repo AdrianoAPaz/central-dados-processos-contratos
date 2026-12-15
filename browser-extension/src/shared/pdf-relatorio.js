@@ -24,9 +24,16 @@ import {
   montarDocumentoTextos,
   montarDadosAdicionais,
   tituloContrato,
+  tituloColecaoVazia,
+  COLECOES_CONTRATO,
   MENSAGEM_SEM_RESPONSAVEIS,
   MENSAGEM_SEM_TEXTOS,
   MENSAGEM_SEM_DESPESAS,
+  MENSAGEM_SEM_PUBLICACOES,
+  MENSAGEM_SEM_ITENS,
+  MENSAGEM_SEM_ITENS_CONTRATO,
+  MENSAGEM_SEM_HISTORICO,
+  MENSAGEM_SEM_ANULACOES,
 } from './campos-relatorio.js'
 
 const MARGEM = 40
@@ -228,6 +235,22 @@ function desenharDadosAdicionais(doc, cursor, blocos) {
   return cursor
 }
 
+// Seção com título: a tabela ou, sem linhas, o aviso — nenhuma seção some
+// quando vem vazia (pedido do usuário, 2026-12-11). Devolve o cursor.
+function desenharSecaoOuAviso(doc, cursor, titulo, tabela, aviso) {
+  cursor = desenharTitulo(doc, cursor, titulo)
+  if (tabela && tabela.linhas.length) return desenharTabelaDinamica(doc, cursor, tabela)
+  return desenharAviso(doc, cursor, aviso)
+}
+
+// Documento de uma coleção sem nenhum registro (ex.: "aditivos contrato
+// 12/2026" sem aditivos): sai mesmo assim, só com o aviso.
+export function gerarPdfSemRegistros(titulo, aviso) {
+  const { doc, cursor } = novoDocumento(titulo)
+  desenharAviso(doc, cursor, aviso)
+  return finalizarDocumento(doc)
+}
+
 // PDF com os dados do contrato + itens do contrato — sem aditivos nem
 // solicitações de fornecimento (cada um vira o seu próprio documento).
 export function gerarPdfContrato(contrato) {
@@ -236,18 +259,12 @@ export function gerarPdfContrato(contrato) {
   cursor = desenharDadosAdicionais(doc, cursor, montarDadosAdicionais(contrato.camposAdicionais))
 
   const tabelaItens = montarTabelaItens(contrato.itens)
-  if (tabelaItens.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, `Itens do contrato (${contrato.itens.length})`)
-    cursor = desenharTabelaDinamica(doc, cursor, tabelaItens)
-  }
+  cursor = desenharSecaoOuAviso(doc, cursor, `Itens do contrato (${tabelaItens.linhas.length})`, tabelaItens, MENSAGEM_SEM_ITENS_CONTRATO)
 
   cursor = desenharAnexadosPor(doc, cursor, montarTabelaHistoricoAnexos(contrato.arquivos))
 
   const tabelaResponsaveis = montarTabelaResponsaveis(contrato.responsaveis)
-  if (tabelaResponsaveis.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, `Responsáveis (${contrato.responsaveis.length})`)
-    desenharTabelaDinamica(doc, cursor, tabelaResponsaveis)
-  }
+  desenharSecaoOuAviso(doc, cursor, `Responsáveis (${tabelaResponsaveis.linhas.length})`, tabelaResponsaveis, MENSAGEM_SEM_RESPONSAVEIS)
 
   return finalizarDocumento(doc)
 }
@@ -277,12 +294,7 @@ export function gerarPdfAditivo(secao) {
   const { doc, cursor: inicio } = novoDocumento(secao.titulo)
   let cursor = desenharTabelaCampos(doc, inicio, secao.campos)
 
-  if (secao.tabelaItens.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, 'Itens')
-    cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaItens)
-  } else {
-    cursor = desenharAviso(doc, cursor, 'Sem itens vinculados')
-  }
+  cursor = desenharSecaoOuAviso(doc, cursor, 'Itens', secao.tabelaItens, MENSAGEM_SEM_ITENS)
   desenharAnexadosPor(doc, cursor, secao.tabelaHistoricoAnexos)
 
   return finalizarDocumento(doc)
@@ -290,14 +302,11 @@ export function gerarPdfAditivo(secao) {
 
 // PDF de UM apostilamento (todos os campos que a API devolveu) — `secao` é
 // uma entrada de montarSecoesApostilamentos. Apostilamento em geral não tem
-// itens vinculados: a tabela só sai se o registro trouxer `itens`, sem o aviso
-// "Sem itens vinculados" que o aditivo mostra.
+// itens vinculados: aí sai o aviso, como no aditivo.
 export function gerarPdfApostilamento(secao) {
   const { doc, cursor: inicio } = novoDocumento(secao.titulo)
   let cursor = desenharTabelaCampos(doc, inicio, secao.campos)
-  if (secao.tabelaItens.linhas.length) {
-    cursor = desenharTabelaDinamica(doc, desenharTitulo(doc, cursor, 'Itens'), secao.tabelaItens)
-  }
+  cursor = desenharSecaoOuAviso(doc, cursor, 'Itens', secao.tabelaItens, MENSAGEM_SEM_ITENS)
   desenharAnexadosPor(doc, cursor, secao.tabelaHistoricoAnexos)
   return finalizarDocumento(doc)
 }
@@ -310,44 +319,32 @@ export function gerarPdfSolicitacaoFornecimento(secao) {
   let cursor = desenharTabelaCampos(doc, inicio, secao.campos)
   cursor = desenharDadosAdicionais(doc, cursor, secao.dadosAdicionais)
 
-  cursor = desenharTitulo(doc, cursor, 'Itens')
-  if (secao.tabelaItens.linhas.length) {
-    cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaItens)
-  } else {
-    cursor = desenharAviso(doc, cursor, 'Sem itens vinculados')
-  }
+  cursor = desenharSecaoOuAviso(doc, cursor, 'Itens', secao.tabelaItens, MENSAGEM_SEM_ITENS)
 
   // Aba "Despesas" da solicitação.
-  if (secao.tabelaDespesas && secao.tabelaDespesas.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, `Despesas (${secao.tabelaDespesas.linhas.length})`)
-    cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaDespesas)
-  }
+  const tabelaDespesas = secao.tabelaDespesas || { colunas: [], linhas: [] }
+  cursor = desenharSecaoOuAviso(doc, cursor, `Despesas (${tabelaDespesas.linhas.length})`, tabelaDespesas, MENSAGEM_SEM_DESPESAS)
 
   // Trilha de auditoria: quem registrou cada situação e quando.
-  if (secao.tabelaHistorico.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, 'Histórico')
-    cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaHistorico)
-  }
+  cursor = desenharSecaoOuAviso(doc, cursor, 'Histórico', secao.tabelaHistorico, MENSAGEM_SEM_HISTORICO)
 
   // Anulações da solicitação (pedido do usuário, 2026-11-17): campos de cada
-  // uma e os itens anulados. Só sai quando existe alguma.
-  if (secao.anulacoes.length) {
-    cursor = desenharTitulo(doc, cursor, `Anulações (${secao.anulacoes.length})`)
-    for (const anulacao of secao.anulacoes) {
-      cursor = desenharTitulo(doc, cursor, anulacao.titulo)
-      cursor = desenharTabelaCampos(doc, cursor, anulacao.campos)
-      if (anulacao.tabelaItens.linhas.length) {
-        cursor = desenharTabelaDinamica(doc, cursor, anulacao.tabelaItens)
-      } else {
-        cursor = desenharAviso(doc, cursor, 'Sem itens vinculados')
-      }
+  // uma e os itens anulados; sem nenhuma, o aviso.
+  cursor = desenharTitulo(doc, cursor, `Anulações (${secao.anulacoes.length})`)
+  if (!secao.anulacoes.length) cursor = desenharAviso(doc, cursor, MENSAGEM_SEM_ANULACOES)
+  for (const anulacao of secao.anulacoes) {
+    cursor = desenharTitulo(doc, cursor, anulacao.titulo)
+    cursor = desenharTabelaCampos(doc, cursor, anulacao.campos)
+    if (anulacao.tabelaItens.linhas.length) {
+      cursor = desenharTabelaDinamica(doc, cursor, anulacao.tabelaItens)
+    } else {
+      cursor = desenharAviso(doc, cursor, MENSAGEM_SEM_ITENS)
     }
+  }
 
-    // Resumo final: todos os itens anulados desta solicitação juntos.
-    if (secao.tabelaItensAnulados.linhas.length) {
-      cursor = desenharTitulo(doc, cursor, 'Itens anulados')
-      cursor = desenharTabelaDinamica(doc, cursor, secao.tabelaItensAnulados)
-    }
+  // Resumo final: todos os itens anulados desta solicitação juntos.
+  if (secao.anulacoes.length) {
+    desenharSecaoOuAviso(doc, cursor, 'Itens anulados', secao.tabelaItensAnulados, MENSAGEM_SEM_ITENS)
   }
   return finalizarDocumento(doc)
 }
@@ -358,9 +355,7 @@ export function gerarPdfInteracaoContabilidade(secao) {
   const { doc, cursor: inicio } = novoDocumento(secao.titulo)
   const cursor = desenharTabelaCampos(doc, inicio, secao.campos)
   // Trilha de auditoria: quem registrou cada situação e quando.
-  if (secao.tabelaHistorico.linhas.length) {
-    desenharTabelaDinamica(doc, desenharTitulo(doc, cursor, 'Histórico'), secao.tabelaHistorico)
-  }
+  desenharSecaoOuAviso(doc, cursor, 'Histórico', secao.tabelaHistorico, MENSAGEM_SEM_HISTORICO)
   return finalizarDocumento(doc)
 }
 
@@ -380,12 +375,7 @@ export function gerarPdfRecebimentos(secao) {
     cursor = desenharTitulo(doc, cursor, recebimento.titulo)
     cursor = desenharTabelaCampos(doc, cursor, recebimento.campos)
 
-    if (recebimento.tabelaItens.linhas.length) {
-      cursor = desenharTitulo(doc, cursor, 'Itens')
-      cursor = desenharTabelaDinamica(doc, cursor, recebimento.tabelaItens)
-    } else {
-      cursor = desenharAviso(doc, cursor, 'Sem itens vinculados')
-    }
+    cursor = desenharSecaoOuAviso(doc, cursor, 'Itens', recebimento.tabelaItens, MENSAGEM_SEM_ITENS)
   }
   return finalizarDocumento(doc)
 }
@@ -397,7 +387,7 @@ export function gerarPdfPublicacoes(documento) {
   const { doc, cursor: inicioDoc } = novoDocumento(documento.titulo)
   let cursor = inicioDoc
   if (!documento.blocos.length) {
-    cursor = desenharAviso(doc, cursor, 'Sem publicações cadastradas')
+    cursor = desenharAviso(doc, cursor, MENSAGEM_SEM_PUBLICACOES)
   }
   for (const bloco of documento.blocos) {
     cursor = desenharTitulo(doc, cursor, bloco.titulo)
@@ -453,7 +443,8 @@ export function slug(texto) {
 }
 
 // Lista os documentos a gerar pro relatório completo — um por contrato, um
-// só dos responsáveis, um por aditivo, um por solicitação de fornecimento — sem gerar os bytes ainda
+// só dos responsáveis, um por aditivo, um por solicitação de fornecimento
+// (ou, sem nenhum, um só com o aviso) — sem gerar os bytes ainda
 // (`gerar` é preguiçoso, pra quem consome poder tratar erro de um documento
 // sem derrubar os demais). Nome do arquivo é a própria descrição do
 // documento (ex.: "aditivo 1" -> "aditivo-1.pdf").
@@ -463,46 +454,55 @@ export function listarDocumentosRelatorio(contrato) {
   // Sempre gerado, mesmo sem responsáveis (aí sai com o aviso).
   documentos.push({ nome: `${slug(tituloResponsaveis(contrato))}.pdf`, gerar: () => gerarPdfResponsaveis(contrato) })
 
-  for (const secao of montarSecoesAditivos(contrato.aditivos)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfAditivo(secao) })
+  // Um documento por registro de cada coleção. Sem nenhum registro, a coleção
+  // sai mesmo assim, num documento "<rótulo> contrato X" só com o aviso
+  // (pedido do usuário, 2026-12-11: todos os relatórios sempre gerados).
+  // `pasta` (opcional) agrupa os documentos da coleção numa subpasta do zip.
+  const adicionarColecao = (chave, secoes, gerarSecao, pasta = '') => {
+    const prefixo = pasta ? `${pasta}/` : ''
+    if (!secoes.length) {
+      const titulo = tituloColecaoVazia(chave, contrato)
+      documentos.push({ nome: `${prefixo}${slug(titulo)}.pdf`, gerar: () => gerarPdfSemRegistros(titulo, COLECOES_CONTRATO[chave].vazio) })
+      return
+    }
+    for (const secao of secoes) {
+      documentos.push({ nome: `${prefixo}${slug(secao.titulo)}.pdf`, gerar: () => gerarSecao(secao) })
+    }
   }
 
-  for (const secao of montarSecoesApostilamentos(contrato.apostilamentos)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfApostilamento(secao) })
-  }
+  adicionarColecao('aditivos', montarSecoesAditivos(contrato.aditivos), gerarPdfAditivo)
+  adicionarColecao('apostilamentos', montarSecoesApostilamentos(contrato.apostilamentos), gerarPdfApostilamento)
 
   // Rescisão contratual: alteração contratual como o apostilamento, mesmo PDF.
-  for (const secao of montarSecoesRescisoes(contrato.rescisoes)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfApostilamento(secao) })
-  }
+  adicionarColecao('rescisoes', montarSecoesRescisoes(contrato.rescisoes), gerarPdfApostilamento)
 
   // Suspensões contratuais e alterações de tipo desconhecido: mesma estrutura
   // do apostilamento (nenhuma alteração contratual pode ficar de fora).
-  for (const secao of montarSecoesSuspensoes(contrato.suspensoes)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfApostilamento(secao) })
-  }
-  for (const secao of montarSecoesOutrasAlteracoes(contrato.outrasAlteracoes)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfApostilamento(secao) })
-  }
+  adicionarColecao('suspensoes', montarSecoesSuspensoes(contrato.suspensoes), gerarPdfApostilamento)
+  adicionarColecao('outrasAlteracoes', montarSecoesOutrasAlteracoes(contrato.outrasAlteracoes), gerarPdfApostilamento)
 
   // Todas as solicitações de fornecimento agrupadas numa pasta só, com o número
   // da contratação (ex.: "solicitacoes-de-fornecimento-12-2026/") — pedido do usuário.
   const pastaSolicitacoes = slug(`solicitações de fornecimento ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`)
-  for (const secao of montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento, contrato)) {
-    documentos.push({ nome: `${pastaSolicitacoes}/${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfSolicitacaoFornecimento(secao) })
-  }
+  adicionarColecao(
+    'solicitacoesFornecimento',
+    montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento, contrato),
+    gerarPdfSolicitacaoFornecimento,
+    pastaSolicitacoes,
+  )
 
   // Todas as interações contábeis agrupadas numa pasta só, "interações" + número
   // da contratação (ex.: "interacoes-12-2026/") — pedido do usuário.
   const pastaInteracoes = slug(`interações ${tituloContrato(contrato).replace(/^contrato\s*/, '')}`)
   const fornecedorContrato = contrato.fornecedor && contrato.fornecedor.pessoa && contrato.fornecedor.pessoa.nome
-  for (const secao of montarSecoesInteracoesContabilidade(contrato.interacoesContabilidade, fornecedorContrato)) {
-    documentos.push({ nome: `${pastaInteracoes}/${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfInteracaoContabilidade(secao) })
-  }
+  adicionarColecao(
+    'interacoesContabilidade',
+    montarSecoesInteracoesContabilidade(contrato.interacoesContabilidade, fornecedorContrato),
+    gerarPdfInteracaoContabilidade,
+    pastaInteracoes,
+  )
 
-  for (const secao of montarSecoesRecebimentos(contrato.solicitacoesFornecimento)) {
-    documentos.push({ nome: `${slug(secao.titulo)}.pdf`, gerar: () => gerarPdfRecebimentos(secao) })
-  }
+  adicionarColecao('recebimentos', montarSecoesRecebimentos(contrato.solicitacoesFornecimento), gerarPdfRecebimentos)
 
   // Sempre gerado, mesmo sem publicação (pedido do usuário: um por contratação).
   const publicacoes = montarDocumentoPublicacoes(contrato)
