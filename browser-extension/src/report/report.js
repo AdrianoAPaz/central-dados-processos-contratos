@@ -18,6 +18,12 @@ import {
   MENSAGEM_SEM_RESPONSAVEIS,
   MENSAGEM_SEM_DESPESAS,
   MENSAGEM_SEM_TEXTOS,
+  MENSAGEM_SEM_PUBLICACOES,
+  MENSAGEM_SEM_ITENS,
+  MENSAGEM_SEM_ITENS_CONTRATO,
+  MENSAGEM_SEM_HISTORICO,
+  MENSAGEM_SEM_ANULACOES,
+  COLECOES_CONTRATO,
 } from '../shared/campos-relatorio.js'
 import { criarZip } from '../shared/zip.js'
 import { formatarTitulo } from '../shared/titulo.js'
@@ -35,7 +41,7 @@ const STORAGE_KEY = 'centralDados.relatorioAtual'
 // relatórios separados, não um único PDF juntando tudo.
 async function montarPacoteRelatorio(contrato, anexos, container) {
   const titulo = document.createElement('h2')
-  titulo.textContent = formatarTitulo('Anexos e relatório em PDF')
+  titulo.textContent = formatarTitulo('Anexos e relatório em PDF')
   container.appendChild(titulo)
 
   const lista = document.createElement('ul')
@@ -80,6 +86,51 @@ function adicionarDadosAdicionais(container, blocos, tag) {
   }
 }
 
+// Mensagem em itálico cinza (ex.: "Sem itens vinculados").
+function adicionarAviso(container, texto) {
+  const p = document.createElement('p')
+  p.className = 'sem-itens'
+  p.textContent = texto
+  container.appendChild(p)
+}
+
+// Tabela ou, sem linhas, o aviso — nenhuma seção/subseção some quando vem
+// vazia (pedido do usuário, 2026-12-11: todo relatório aparece sempre).
+function adicionarTabelaOuAviso(container, tabela, aviso) {
+  const tabelaDom = criarTabelaDinamica(tabela)
+  if (tabelaDom) container.appendChild(tabelaDom)
+  else adicionarAviso(container, aviso)
+}
+
+// Subtítulo + tabela (ou o aviso), dentro do bloco de um registro.
+function adicionarSubsecao(container, titulo, tabela, aviso) {
+  const h4 = document.createElement('h4')
+  h4.textContent = formatarTitulo(titulo)
+  container.appendChild(h4)
+  adicionarTabelaOuAviso(container, tabela, aviso)
+}
+
+// Título "<Rótulo> (N)" da seção; sem registros, já vem com o aviso.
+function iniciarSecao(id, rotulo, quantidade, aviso) {
+  const container = document.getElementById(id)
+  const titulo = document.createElement('h2')
+  titulo.textContent = formatarTitulo(`${rotulo} (${quantidade})`)
+  container.appendChild(titulo)
+  if (!quantidade) adicionarAviso(container, aviso)
+  return container
+}
+
+// Bloco de um registro (aditivo, solicitação…): título + tabela de campos.
+function novoBloco(titulo, campos) {
+  const bloco = document.createElement('div')
+  bloco.className = 'aditivo-secao'
+  const h3 = document.createElement('h3')
+  h3.textContent = formatarTitulo(titulo)
+  bloco.appendChild(h3)
+  if (campos) bloco.appendChild(criarTabelaCampos(campos))
+  return bloco
+}
+
 async function carregar() {
   const stored = await chrome.storage.local.get(STORAGE_KEY)
   const contrato = stored[STORAGE_KEY]
@@ -96,72 +147,37 @@ async function carregar() {
   // adicionais, quando houver).
   const containerItensContrato = document.getElementById('itensContrato')
   adicionarDadosAdicionais(containerItensContrato, montarDadosAdicionais(contrato.camposAdicionais), 'h2')
-  const tabelaItensContrato = criarTabelaDinamica(montarTabelaItens(contrato.itens))
-  if (tabelaItensContrato) {
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`Itens do contrato (${contrato.itens.length})`)
-    containerItensContrato.appendChild(titulo)
-    containerItensContrato.appendChild(tabelaItensContrato)
-  }
+  const tabelaItensContrato = montarTabelaItens(contrato.itens)
+  const tituloItens = document.createElement('h2')
+  tituloItens.textContent = formatarTitulo(`Itens do contrato (${tabelaItensContrato.linhas.length})`)
+  containerItensContrato.appendChild(tituloItens)
+  adicionarTabelaOuAviso(containerItensContrato, tabelaItensContrato, MENSAGEM_SEM_ITENS_CONTRATO)
 
   // Quem anexou cada arquivo do contrato e quando.
   adicionarAnexadosPor(containerItensContrato, montarTabelaHistoricoAnexos(contrato.arquivos))
 
   // Responsáveis do contrato (fiscal, gestor etc.) — seção própria com nome,
   // tipo e período de cada um, em vez de um campo único na tabela principal.
-  const containerResponsaveis = document.getElementById('responsaveis')
-  // Aparece sempre — sem responsáveis, com o mesmo aviso do documento.
-  const tabelaResponsaveis = criarTabelaDinamica(montarTabelaResponsaveis(contrato.responsaveis))
-  const tituloResponsaveis = document.createElement('h2')
-  tituloResponsaveis.textContent = formatarTitulo(`Responsáveis (${(contrato.responsaveis || []).length})`)
-  containerResponsaveis.appendChild(tituloResponsaveis)
-  if (tabelaResponsaveis) {
-    containerResponsaveis.appendChild(tabelaResponsaveis)
-  } else {
-    const semResponsaveis = document.createElement('p')
-    semResponsaveis.className = 'sem-itens'
-    semResponsaveis.textContent = MENSAGEM_SEM_RESPONSAVEIS
-    containerResponsaveis.appendChild(semResponsaveis)
-  }
+  const tabelaResponsaveis = montarTabelaResponsaveis(contrato.responsaveis)
+  const containerResponsaveis = iniciarSecao('responsaveis', 'Responsáveis', tabelaResponsaveis.linhas.length, MENSAGEM_SEM_RESPONSAVEIS)
+  if (tabelaResponsaveis.linhas.length) containerResponsaveis.appendChild(criarTabelaDinamica(tabelaResponsaveis))
 
+  // Daqui pra baixo toda seção aparece sempre: sem registros, com o aviso.
   const secoesAditivos = montarSecoesAditivos(contrato.aditivos)
-  if (secoesAditivos.length) {
-    const container = document.getElementById('aditivos')
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`Aditivos (${secoesAditivos.length})`)
-    container.appendChild(titulo)
-
-    for (const secao of secoesAditivos) {
-      const bloco = document.createElement('div')
-      bloco.className = 'aditivo-secao'
-
-      const h3 = document.createElement('h3')
-      h3.textContent = formatarTitulo(secao.titulo)
-      bloco.appendChild(h3)
-      bloco.appendChild(criarTabelaCampos(secao.campos))
-
-      // Itens vinculados a ESTE aditivo, logo abaixo dos dados dele — ou a
-      // mensagem explícita de que não há nenhum (aditivo sem itens é um
-      // estado normal, não um erro).
-      const tabelaItensAditivo = criarTabelaDinamica(secao.tabelaItens)
-      if (tabelaItensAditivo) {
-        bloco.appendChild(tabelaItensAditivo)
-      } else {
-        const semItens = document.createElement('p')
-        semItens.className = 'sem-itens'
-        semItens.textContent = `Aditivo ${secao.numero} sem itens vinculados`
-        bloco.appendChild(semItens)
-      }
-      adicionarAnexadosPor(bloco, secao.tabelaHistoricoAnexos)
-
-      container.appendChild(bloco)
-    }
+  const containerAditivos = iniciarSecao('aditivos', 'Aditivos', secoesAditivos.length, COLECOES_CONTRATO.aditivos.vazio)
+  for (const secao of secoesAditivos) {
+    const bloco = novoBloco(secao.titulo, secao.campos)
+    // Itens vinculados a ESTE aditivo, logo abaixo dos dados dele — ou a
+    // mensagem explícita de que não há nenhum (aditivo sem itens é um estado
+    // normal, não um erro).
+    adicionarTabelaOuAviso(bloco, secao.tabelaItens, `Aditivo ${secao.numero} sem itens vinculados`)
+    adicionarAnexadosPor(bloco, secao.tabelaHistoricoAnexos)
+    containerAditivos.appendChild(bloco)
   }
 
-  // Apostilamentos — mesma estrutura dos aditivos; os itens só aparecem se o
-  // registro trouxer algum (apostilamento sem itens é o caso comum).
-  // Rescisões contratuais seguem o mesmo formato (também são alterações
-  // contratuais).
+  // Apostilamentos — mesma estrutura dos aditivos. Rescisões, suspensões e
+  // alterações de tipo desconhecido seguem o mesmo formato (também são
+  // alterações contratuais).
   const alteracoesSemItens = [
     { id: 'apostilamentos', rotulo: 'Apostilamentos', secoes: montarSecoesApostilamentos(contrato.apostilamentos) },
     { id: 'rescisoes', rotulo: 'Rescisões', secoes: montarSecoesRescisoes(contrato.rescisoes) },
@@ -169,25 +185,11 @@ async function carregar() {
     { id: 'outrasAlteracoes', rotulo: 'Outras alterações', secoes: montarSecoesOutrasAlteracoes(contrato.outrasAlteracoes) },
   ]
   for (const { id, rotulo, secoes } of alteracoesSemItens) {
-    if (!secoes.length) continue
-    const container = document.getElementById(id)
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`${rotulo} (${secoes.length})`)
-    container.appendChild(titulo)
-
+    const container = iniciarSecao(id, rotulo, secoes.length, COLECOES_CONTRATO[id].vazio)
     for (const secao of secoes) {
-      const bloco = document.createElement('div')
-      bloco.className = 'aditivo-secao'
-
-      const h3 = document.createElement('h3')
-      h3.textContent = formatarTitulo(secao.titulo)
-      bloco.appendChild(h3)
-      bloco.appendChild(criarTabelaCampos(secao.campos))
-
-      const tabelaItens = criarTabelaDinamica(secao.tabelaItens)
-      if (tabelaItens) bloco.appendChild(tabelaItens)
+      const bloco = novoBloco(secao.titulo, secao.campos)
+      adicionarTabelaOuAviso(bloco, secao.tabelaItens, MENSAGEM_SEM_ITENS)
       adicionarAnexadosPor(bloco, secao.tabelaHistoricoAnexos)
-
       container.appendChild(bloco)
     }
   }
@@ -196,88 +198,47 @@ async function carregar() {
   // os campos que a API devolveu (pedido do usuário: "todas as
   // informações"), no mesmo estilo de seção dos aditivos.
   const secoesSf = montarSecoesSolicitacoesFornecimento(contrato.solicitacoesFornecimento, contrato)
-  if (secoesSf.length) {
-    const container = document.getElementById('solicitacoesFornecimento')
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`Solicitações de fornecimento (${secoesSf.length})`)
-    container.appendChild(titulo)
+  const containerSf = iniciarSecao(
+    'solicitacoesFornecimento',
+    'Solicitações de fornecimento',
+    secoesSf.length,
+    COLECOES_CONTRATO.solicitacoesFornecimento.vazio,
+  )
+  for (const secao of secoesSf) {
+    const bloco = novoBloco(secao.titulo, secao.campos)
 
-    for (const secao of secoesSf) {
-      const bloco = document.createElement('div')
-      bloco.className = 'aditivo-secao'
+    // Itens vinculados a ESTA solicitação, logo abaixo dos dados dela — ou a
+    // mensagem explícita de que não há nenhum (mesmo estilo dos aditivos).
+    adicionarTabelaOuAviso(bloco, secao.tabelaItens, `${secao.titulo} sem itens vinculados`)
 
-      const h3 = document.createElement('h3')
-      h3.textContent = formatarTitulo(secao.titulo)
-      bloco.appendChild(h3)
-      bloco.appendChild(criarTabelaCampos(secao.campos))
+    // Aba "Despesas" e "Dados adicionais" da solicitação.
+    adicionarSubsecao(bloco, `Despesas (${secao.tabelaDespesas.linhas.length})`, secao.tabelaDespesas, MENSAGEM_SEM_DESPESAS)
+    adicionarDadosAdicionais(bloco, secao.dadosAdicionais, 'h4')
 
-      // Itens vinculados a ESTA solicitação, logo abaixo dos dados dela — ou
-      // a mensagem explícita de que não há nenhum (mesmo estilo dos aditivos).
-      const tabelaItensSf = criarTabelaDinamica(secao.tabelaItens)
-      if (tabelaItensSf) {
-        bloco.appendChild(tabelaItensSf)
-      } else {
-        const semItens = document.createElement('p')
-        semItens.className = 'sem-itens'
-        semItens.textContent = `${secao.titulo} sem itens vinculados`
-        bloco.appendChild(semItens)
-      }
+    // Histórico (quem registrou cada situação e quando).
+    adicionarSubsecao(bloco, 'Histórico', secao.tabelaHistorico, MENSAGEM_SEM_HISTORICO)
 
-      // Aba "Despesas" e "Dados adicionais" da solicitação.
-      const tabelaDespesasSf = criarTabelaDinamica(secao.tabelaDespesas)
-      if (tabelaDespesasSf) {
-        const h4 = document.createElement('h4')
-        h4.textContent = formatarTitulo(`Despesas (${secao.tabelaDespesas.linhas.length})`)
-        bloco.appendChild(h4)
-        bloco.appendChild(tabelaDespesasSf)
-      }
-      adicionarDadosAdicionais(bloco, secao.dadosAdicionais, 'h4')
+    // Anulações desta solicitação — cada uma com todos os campos e os itens
+    // anulados; sem nenhuma, o aviso.
+    const h4Anulacoes = document.createElement('h4')
+    h4Anulacoes.textContent = formatarTitulo(`Anulações (${secao.anulacoes.length})`)
+    bloco.appendChild(h4Anulacoes)
+    if (!secao.anulacoes.length) adicionarAviso(bloco, MENSAGEM_SEM_ANULACOES)
 
-      // Histórico (quem registrou cada situação e quando).
-      const tabelaHistoricoSf = criarTabelaDinamica(secao.tabelaHistorico)
-      if (tabelaHistoricoSf) {
-        const h4 = document.createElement('h4')
-        h4.textContent = formatarTitulo('Histórico')
-        bloco.appendChild(h4)
-        bloco.appendChild(tabelaHistoricoSf)
-      }
-
-      // Anulações desta solicitação — cada uma com todos os campos e os itens
-      // anulados. Só aparece quando existe alguma.
-      if (secao.anulacoes.length) {
-        const h4Anulacoes = document.createElement('h4')
-        h4Anulacoes.textContent = formatarTitulo(`Anulações (${secao.anulacoes.length})`)
-        bloco.appendChild(h4Anulacoes)
-
-        for (const anulacao of secao.anulacoes) {
-          const h4Anulacao = document.createElement('h4')
-          h4Anulacao.textContent = formatarTitulo(anulacao.titulo)
-          bloco.appendChild(h4Anulacao)
-          bloco.appendChild(criarTabelaCampos(anulacao.campos))
-
-          const tabelaItensAnulacao = criarTabelaDinamica(anulacao.tabelaItens)
-          if (tabelaItensAnulacao) {
-            bloco.appendChild(tabelaItensAnulacao)
-          } else {
-            const semItens = document.createElement('p')
-            semItens.className = 'sem-itens'
-            semItens.textContent = `${anulacao.titulo} sem itens vinculados`
-            bloco.appendChild(semItens)
-          }
-        }
-
-        // Resumo final: todos os itens anulados desta solicitação juntos.
-        const tabelaItensAnulados = criarTabelaDinamica(secao.tabelaItensAnulados)
-        if (tabelaItensAnulados) {
-          const h4Resumo = document.createElement('h4')
-          h4Resumo.textContent = formatarTitulo('Itens anulados')
-          bloco.appendChild(h4Resumo)
-          bloco.appendChild(tabelaItensAnulados)
-        }
-      }
-
-      container.appendChild(bloco)
+    for (const anulacao of secao.anulacoes) {
+      const h4Anulacao = document.createElement('h4')
+      h4Anulacao.textContent = formatarTitulo(anulacao.titulo)
+      bloco.appendChild(h4Anulacao)
+      bloco.appendChild(criarTabelaCampos(anulacao.campos))
+      adicionarTabelaOuAviso(bloco, anulacao.tabelaItens, `${anulacao.titulo} sem itens vinculados`)
     }
+
+    // Resumo final: todos os itens anulados desta solicitação juntos.
+    if (secao.anulacoes.length) {
+      adicionarSubsecao(bloco, 'Itens anulados', secao.tabelaItensAnulados, MENSAGEM_SEM_ITENS)
+    }
+
+    containerSf.appendChild(bloco)
   }
 
   // Interações contábeis (empenhar/liquidar/pagar) vinculadas ao contrato —
@@ -286,32 +247,17 @@ async function carregar() {
     contrato.interacoesContabilidade,
     contrato.fornecedor && contrato.fornecedor.pessoa && contrato.fornecedor.pessoa.nome,
   )
-  if (secoesInteracoes.length) {
-    const container = document.getElementById('interacoesContabilidade')
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`Interações contábeis (${secoesInteracoes.length})`)
-    container.appendChild(titulo)
-
-    for (const secao of secoesInteracoes) {
-      const bloco = document.createElement('div')
-      bloco.className = 'aditivo-secao'
-
-      const h3 = document.createElement('h3')
-      h3.textContent = formatarTitulo(secao.titulo)
-      bloco.appendChild(h3)
-      bloco.appendChild(criarTabelaCampos(secao.campos))
-
-      // Histórico (quem registrou cada situação e quando).
-      const tabelaHistoricoIc = criarTabelaDinamica(secao.tabelaHistorico)
-      if (tabelaHistoricoIc) {
-        const h4 = document.createElement('h4')
-        h4.textContent = formatarTitulo('Histórico')
-        bloco.appendChild(h4)
-        bloco.appendChild(tabelaHistoricoIc)
-      }
-
-      container.appendChild(bloco)
-    }
+  const containerInteracoes = iniciarSecao(
+    'interacoesContabilidade',
+    'Interações contábeis',
+    secoesInteracoes.length,
+    COLECOES_CONTRATO.interacoesContabilidade.vazio,
+  )
+  for (const secao of secoesInteracoes) {
+    const bloco = novoBloco(secao.titulo, secao.campos)
+    // Histórico (quem registrou cada situação e quando).
+    adicionarSubsecao(bloco, 'Histórico', secao.tabelaHistorico, MENSAGEM_SEM_HISTORICO)
+    containerInteracoes.appendChild(bloco)
   }
 
   // Recebimentos de cada solicitação de fornecimento — aba própria, separada
@@ -322,116 +268,50 @@ async function carregar() {
   // listagem — desconto, retenção tributária, provisório, observações,
   // comprovantes).
   const secoesRecebimentos = montarSecoesRecebimentos(contrato.solicitacoesFornecimento)
-  if (secoesRecebimentos.length) {
-    const container = document.getElementById('recebimentos')
-    const totalRecebimentos = secoesRecebimentos.reduce((total, s) => total + s.recebimentos.length, 0)
-    const titulo = document.createElement('h2')
-    titulo.textContent = formatarTitulo(`Recebimentos (${totalRecebimentos})`)
-    container.appendChild(titulo)
+  const totalRecebimentos = secoesRecebimentos.reduce((total, s) => total + s.recebimentos.length, 0)
+  const containerRecebimentos = iniciarSecao('recebimentos', 'Recebimentos', totalRecebimentos, COLECOES_CONTRATO.recebimentos.vazio)
+  for (const secaoSf of secoesRecebimentos) {
+    const blocoSf = novoBloco(secaoSf.titulo)
 
-    for (const secaoSf of secoesRecebimentos) {
-      const blocoSf = document.createElement('div')
-      blocoSf.className = 'aditivo-secao'
+    for (const recebimento of secaoSf.recebimentos) {
+      const h4 = document.createElement('h4')
+      h4.textContent = formatarTitulo(recebimento.titulo)
+      blocoSf.appendChild(h4)
+      blocoSf.appendChild(criarTabelaCampos(recebimento.campos))
 
-      const h3 = document.createElement('h3')
-      h3.textContent = formatarTitulo(secaoSf.titulo)
-      blocoSf.appendChild(h3)
-
-      for (const recebimento of secaoSf.recebimentos) {
-        const h4 = document.createElement('h4')
-        h4.textContent = formatarTitulo(recebimento.titulo)
-        blocoSf.appendChild(h4)
-        blocoSf.appendChild(criarTabelaCampos(recebimento.campos))
-
-        // Itens efetivamente recebidos (do catálogo da solicitação) — logo
-        // abaixo dos campos deste recebimento, ou a mensagem explícita de
-        // que não há nenhum.
-        const tabelaItensRecebimento = criarTabelaDinamica(recebimento.tabelaItens)
-        if (tabelaItensRecebimento) {
-          blocoSf.appendChild(tabelaItensRecebimento)
-        } else {
-          const semItens = document.createElement('p')
-          semItens.className = 'sem-itens'
-          semItens.textContent = `${recebimento.titulo} sem itens vinculados`
-          blocoSf.appendChild(semItens)
-        }
-      }
-
-      container.appendChild(blocoSf)
+      // Itens efetivamente recebidos (do catálogo da solicitação) — logo
+      // abaixo dos campos deste recebimento, ou a mensagem explícita de que
+      // não há nenhum.
+      adicionarTabelaOuAviso(blocoSf, recebimento.tabelaItens, `${recebimento.titulo} sem itens vinculados`)
     }
+
+    containerRecebimentos.appendChild(blocoSf)
   }
 
   // Publicações do contrato — mesmo conteúdo do documento "publicação
-  // contrato X"; a seção aparece sempre, com o aviso quando não há nenhuma.
+  // contrato X".
   const documentoPublicacoes = montarDocumentoPublicacoes(contrato)
-  const containerPublicacoes = document.getElementById('publicacoes')
-  const tituloPublicacoes = document.createElement('h2')
-  tituloPublicacoes.textContent = formatarTitulo(`Publicações (${documentoPublicacoes.blocos.length})`)
-  containerPublicacoes.appendChild(tituloPublicacoes)
-
-  if (!documentoPublicacoes.blocos.length) {
-    const semPublicacoes = document.createElement('p')
-    semPublicacoes.className = 'sem-itens'
-    semPublicacoes.textContent = 'Sem publicações cadastradas'
-    containerPublicacoes.appendChild(semPublicacoes)
-  }
+  const containerPublicacoes = iniciarSecao('publicacoes', 'Publicações', documentoPublicacoes.blocos.length, MENSAGEM_SEM_PUBLICACOES)
   for (const bloco of documentoPublicacoes.blocos) {
-    const div = document.createElement('div')
-    div.className = 'aditivo-secao'
-    const h3 = document.createElement('h3')
-    h3.textContent = formatarTitulo(bloco.titulo)
-    div.appendChild(h3)
-    div.appendChild(criarTabelaCampos(bloco.campos))
+    const div = novoBloco(bloco.titulo, bloco.campos)
     adicionarAnexadosPor(div, bloco.tabelaHistoricoAnexos)
     containerPublicacoes.appendChild(div)
   }
 
   // Despesas vinculadas ao contrato — mesmo conteúdo do documento "despesas
-  // contrato X"; a seção aparece sempre, com o aviso quando não há nenhuma.
+  // contrato X".
   const documentoDespesas = montarDocumentoDespesas(contrato)
-  const containerDespesas = document.getElementById('despesas')
-  const tituloDespesas = document.createElement('h2')
-  tituloDespesas.textContent = formatarTitulo(`Despesas (${documentoDespesas.blocos.length})`)
-  containerDespesas.appendChild(tituloDespesas)
-
-  if (!documentoDespesas.blocos.length) {
-    const semDespesas = document.createElement('p')
-    semDespesas.className = 'sem-itens'
-    semDespesas.textContent = MENSAGEM_SEM_DESPESAS
-    containerDespesas.appendChild(semDespesas)
-  }
+  const containerDespesas = iniciarSecao('despesas', 'Despesas', documentoDespesas.blocos.length, MENSAGEM_SEM_DESPESAS)
   for (const bloco of documentoDespesas.blocos) {
-    const div = document.createElement('div')
-    div.className = 'aditivo-secao'
-    const h3 = document.createElement('h3')
-    h3.textContent = formatarTitulo(bloco.titulo)
-    div.appendChild(h3)
-    div.appendChild(criarTabelaCampos(bloco.campos))
-    containerDespesas.appendChild(div)
+    containerDespesas.appendChild(novoBloco(bloco.titulo, bloco.campos))
   }
 
   // Textos do contrato (rotina "Textos") — mesmo conteúdo do documento
-  // "textos contrato X"; a seção aparece sempre, com o aviso quando não há
-  // nenhum.
+  // "textos contrato X".
   const documentoTextos = montarDocumentoTextos(contrato)
-  const containerTextos = document.getElementById('textos')
-  const tituloTextos = document.createElement('h2')
-  tituloTextos.textContent = formatarTitulo(`Textos (${documentoTextos.blocos.length})`)
-  containerTextos.appendChild(tituloTextos)
-
-  if (!documentoTextos.blocos.length) {
-    const semTextos = document.createElement('p')
-    semTextos.className = 'sem-itens'
-    semTextos.textContent = MENSAGEM_SEM_TEXTOS
-    containerTextos.appendChild(semTextos)
-  }
+  const containerTextos = iniciarSecao('textos', 'Textos', documentoTextos.blocos.length, MENSAGEM_SEM_TEXTOS)
   for (const bloco of documentoTextos.blocos) {
-    const div = document.createElement('div')
-    div.className = 'aditivo-secao'
-    const h3 = document.createElement('h3')
-    h3.textContent = formatarTitulo(bloco.titulo)
-    div.appendChild(h3)
-    div.appendChild(criarTabelaCampos(bloco.campos))
+    const div = novoBloco(bloco.titulo, bloco.campos)
     adicionarAnexadosPor(div, bloco.tabelaHistoricoAnexos)
     containerTextos.appendChild(div)
   }

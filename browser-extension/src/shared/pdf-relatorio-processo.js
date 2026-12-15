@@ -7,7 +7,10 @@
 // registro de preço saem à parte, um PDF por ata (ver listarDocumentosAta).
 import {
   MENSAGEM_SEM_ATAS,
+  MENSAGEM_SEM_OCORRENCIAS_ATA,
+  MENSAGEM_SEM_PARTICIPANTES,
   PASTA_ATAS_REGISTRO_PRECO,
+  mensagemSemRegistrosTabela,
   SUBRECURSOS_EM_TABELA,
   montarCamposProcesso,
   montarDadosAdicionaisProcesso,
@@ -24,9 +27,11 @@ import {
   desenharAviso,
   desenharTitulo,
   finalizarDocumento,
+  gerarPdfSemRegistros,
   novoDocumento,
   slug,
 } from './pdf-relatorio.js'
+import { MENSAGEM_SEM_ITENS } from './campos-relatorio.js'
 
 // PDF do processo: dados + tabelas de itens, lotes e participantes.
 export function gerarPdfProcesso(processo) {
@@ -39,12 +44,17 @@ export function gerarPdfProcesso(processo) {
     cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
   }
 
+  // Toda tabela sai sempre — sem registros, com o aviso (pedido do usuário,
+  // 2026-12-11).
   for (const { chave, rotulo, excluir, montar } of SUBRECURSOS_EM_TABELA) {
     const registros = subrecurso(processo, chave)
-    if (!registros.length) continue
+    cursor = desenharTitulo(doc, cursor, `${rotulo} (${registros.length})`)
+    if (!registros.length) {
+      cursor = desenharAviso(doc, cursor, mensagemSemRegistrosTabela(rotulo))
+      continue
+    }
 
     const tabela = montar ? montar(registros, processo) : montarTabelaGenerica(registros, excluir, processo)
-    cursor = desenharTitulo(doc, cursor, `${rotulo} (${registros.length})`)
     cursor = desenharTabelaDinamica(doc, cursor, tabela)
 
     cursor = desenharAvisoOmitidas(doc, cursor, tabela.omitidas)
@@ -94,8 +104,8 @@ export function gerarPdfSubrecurso(documento) {
   return finalizarDocumento(doc)
 }
 
-// Documentos a gerar — um pro processo e um por sub-recurso com registros —
-// sem gerar os bytes ainda (`gerar` é preguiçoso, pra um erro num documento
+// Documentos a gerar — um pro processo e um por sub-recurso (sem registros,
+// com o aviso) — sem gerar os bytes ainda (`gerar` é preguiçoso, pra um erro num documento
 // não derrubar os demais; mesma regra de listarDocumentosRelatorio).
 // As atas de registro de preço ficam de fora: cada uma vai pra sua subpasta
 // em PASTA_ATAS_REGISTRO_PRECO (ver listarDocumentosAta).
@@ -109,9 +119,15 @@ export function listarDocumentosProcesso(processo) {
 }
 
 // Um PDF por participante (com as propostas dele), pra pasta
-// PASTA_PARTICIPANTES do zip.
+// PASTA_PARTICIPANTES do zip. Sem participantes, a pasta sai mesmo assim, com
+// um PDF só com o aviso.
 export function listarDocumentosParticipantes(processo) {
-  return montarDocumentosParticipantesIndividuais(processo).map((documento) => ({
+  const documentos = montarDocumentosParticipantesIndividuais(processo)
+  if (!documentos.length) {
+    const titulo = `participantes do ${tituloProcesso(processo)}`
+    return [{ nome: `${slug(titulo)}.pdf`, gerar: () => gerarPdfSemRegistros(titulo, MENSAGEM_SEM_PARTICIPANTES) }]
+  }
+  return documentos.map((documento) => ({
     nome: `${slug(documento.titulo)}.pdf`,
     gerar: () => gerarPdfParticipante(documento),
   }))
@@ -137,7 +153,7 @@ function gerarPdfParticipante(documento) {
 }
 
 // PDF de UMA ata de registro de preço (ver montarAtasRegistroPreco): todos os
-// campos da ata e, se a API devolveu, a tabela dos itens dela.
+// campos da ata e a tabela dos itens dela (ou o aviso, sem itens).
 export function gerarPdfAta(ata) {
   const { doc, cursor: inicio } = novoDocumento(ata.titulo)
   let cursor = desenharTabelaCampos(doc, inicio, ata.campos)
@@ -146,10 +162,12 @@ export function gerarPdfAta(ata) {
     cursor = desenharTitulo(doc, cursor, bloco.titulo)
     cursor = desenharTabelaCampos(doc, cursor, bloco.campos)
   }
+  cursor = desenharTitulo(doc, cursor, `Itens da ata (${ata.itens.linhas.length})`)
   if (ata.itens.linhas.length) {
-    cursor = desenharTitulo(doc, cursor, `Itens da ata (${ata.itens.linhas.length})`)
     cursor = desenharTabelaDinamica(doc, cursor, ata.itens)
     cursor = desenharAvisoOmitidas(doc, cursor, ata.itens.omitidas)
+  } else {
+    cursor = desenharAviso(doc, cursor, MENSAGEM_SEM_ITENS)
   }
   // Aba "Entidades" da edição de cada item.
   if (ata.entidadesItens && ata.entidadesItens.linhas.length) {
@@ -165,7 +183,8 @@ export function listarDocumentosAta(ata) {
 }
 
 // Um PDF por ocorrência (adendo) da ata, pra pasta "Ocorrências ata N" dentro
-// da subpasta da ata. Ata sem ocorrências: lista vazia (a pasta não sai).
+// da subpasta da ata. Ata sem ocorrências: a pasta sai com um PDF só com o
+// aviso (pedido do usuário, 2026-12-11).
 function gerarPdfOcorrenciaAta(titulo, bloco) {
   const { doc, cursor: inicio } = novoDocumento(titulo)
   let cursor = desenharTitulo(doc, inicio, bloco.titulo)
@@ -181,6 +200,10 @@ function gerarPdfOcorrenciaAta(titulo, bloco) {
 }
 
 export function listarDocumentosOcorrenciasAta(ata) {
+  if (!ata.ocorrencias.length) {
+    const titulo = `ocorrências da ${ata.titulo}`
+    return [{ nome: `${slug(titulo)}.pdf`, gerar: () => gerarPdfSemRegistros(titulo, MENSAGEM_SEM_OCORRENCIAS_ATA) }]
+  }
   return ata.ocorrencias.map((bloco, i) => {
     const titulo = `ocorrência ${i + 1} da ${ata.titulo}`
     return { nome: `${slug(titulo)}.pdf`, gerar: () => gerarPdfOcorrenciaAta(titulo, bloco) }

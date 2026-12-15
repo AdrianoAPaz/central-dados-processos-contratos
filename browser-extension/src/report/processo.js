@@ -7,6 +7,7 @@ import {
   PASTA_PARTICIPANTES,
   SUBRECURSOS_EM_TABELA,
   ehRegistroPreco,
+  mensagemSemRegistrosTabela,
   montarAtasRegistroPreco,
   montarCamposProcesso,
   montarDadosAdicionaisProcesso,
@@ -125,18 +126,17 @@ async function montarPacoteRelatorio(processo, anexos, container) {
           rotulo: `${nomePasta} — `,
         })),
       )
-      // Ocorrências (adendos) agrupadas na pasta "Ocorrências ata N".
-      if (ata.ocorrencias.length) {
-        baixados.push(
-          ...(await coletarArquivosPacote({
-            documentos: listarDocumentosOcorrenciasAta(ata),
-            anexos: [],
-            prefixo: `${prefixoAtas}${nomePasta}/Ocorrências ata ${numeroPasta}/`,
-            lista,
-            rotulo: `${nomePasta} — `,
-          })),
-        )
-      }
+      // Ocorrências (adendos) agrupadas na pasta "Ocorrências ata N" — sem
+      // nenhuma, a pasta sai com o PDF de aviso.
+      baixados.push(
+        ...(await coletarArquivosPacote({
+          documentos: listarDocumentosOcorrenciasAta(ata),
+          anexos: [],
+          prefixo: `${prefixoAtas}${nomePasta}/Ocorrências ata ${numeroPasta}/`,
+          lista,
+          rotulo: `${nomePasta} — `,
+        })),
+      )
     }
   }
 
@@ -190,11 +190,19 @@ async function carregar() {
   for (const { chave, rotulo, excluir, montar } of SUBRECURSOS_EM_TABELA) {
     const registros = subrecurso(processo, chave)
     const tabela = criarTabelaDinamica(montar ? montar(registros, processo) : montarTabelaGenerica(registros, excluir, processo))
-    if (!tabela) continue
+    // Aparece sempre — sem registros, com o aviso (pedido do usuário,
+    // 2026-12-11).
     const h2 = document.createElement('h2')
-    h2.textContent = formatarTitulo(`${rotulo} (${registros.length})`)
+    h2.textContent = formatarTitulo(`${rotulo} (${registros.length})`)
     containerTabelas.appendChild(h2)
-    containerTabelas.appendChild(tabela)
+    if (tabela) {
+      containerTabelas.appendChild(tabela)
+    } else {
+      const vazio = document.createElement('p')
+      vazio.className = 'sem-itens'
+      vazio.textContent = mensagemSemRegistrosTabela(rotulo)
+      containerTabelas.appendChild(vazio)
+    }
   }
 
   // Anexados por: quem anexou cada arquivo do processo e quando.
