@@ -1372,23 +1372,33 @@ async function completarAtasProcesso(sessao, processoId, atas) {
     // Aba "Dados adicionais" do cadastro da ata (ex.: publicação e responsável
     // do Licitacon/TCE-RS) — caminho visto na tela em 2026-12-14.
     completa.camposAdicionais = await buscarCamposAdicionais(sessao, `${SUBRECURSOS_PROCESSO.atas}/campos-adicionais/${limparId(ata.id)}`).catch(() => [])
-    // Ocorrências da ata (tela "Ocorrências"); caminho não confirmado — falha
-    // deixa a lista vazia.
+    // Ocorrências da ata (tela "Ocorrências"): `atasregistropreco/{id}/ocorrencias`,
+    // paginado — confirmado ao vivo em 2026-12-15 (alteração de preços,
+    // cancelamento, transferência para outra ata, recebimento por
+    // transferência). Falha deixa a lista vazia.
     completa.ocorrencias = await buscarListaPaginada(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/ocorrencias`).catch(() => [])
-    // Itens vinculados a cada ocorrência: vêm inline (`itens`) quando a API
-    // já os devolve; senão tenta `ocorrencias/{id}/itens` (caminho não
-    // confirmado — falha deixa a ocorrência sem itens, em `itensOcorrencia`).
+    // Itens de cada ocorrência: `ocorrencias/{id}/itens` (confirmado ao vivo
+    // em 2026-12-15); se a API já os trouxer inline, usa esses. Falha deixa a
+    // ocorrência sem itens, em `itensOcorrencia`.
     for (const oc of completa.ocorrencias) {
       if (!oc || typeof oc !== 'object') continue
+      // Cancelamento com nova ata: `ataRegistroPrecoNova` vem só com o id; a
+      // tela mostra o número dela ("87/2024"), lido no cadastro da ata.
+      const nova = oc.ataRegistroPrecoNova
+      if (nova && typeof nova === 'object' && nova.id != null && nova.numeroAta == null) {
+        const resp = await getCompras(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(nova.id)}`).catch(() => null)
+        const detalhe = resp && resp.ok ? await resp.json().catch(() => null) : null
+        if (detalhe && detalhe.numeroAta != null) oc.ataRegistroPrecoNova = { ...nova, numeroAta: detalhe.numeroAta, anoAta: detalhe.anoAta }
+      }
       const inline = ['itens', 'itensOcorrencia', 'itensAta'].map((k) => oc[k]).find((v) => Array.isArray(v) && v.length)
       oc.itensOcorrencia =
         inline ||
         (oc.id != null
           ? await buscarListaPaginada(sessao, `${SUBRECURSOS_PROCESSO.atas}/${limparId(ata.id)}/ocorrencias/${limparId(oc.id)}/itens`).catch(() => [])
           : [])
-      // Dados adicionais da ocorrência: o código da página monta
+      // Dados adicionais da ocorrência:
       // `atasregistropreco/{ata}/ocorrencias/campos-adicionais/{ocorrencia}`
-      // (OcorrenciaService, 2026-12-14); ainda não visto com dados — falha
+      // (confirmado ao vivo em 2026-12-15, com o bloco do Licitacon) — falha
       // deixa a lista vazia.
       if (oc.id != null) {
         oc.camposAdicionais = await buscarCamposAdicionais(
