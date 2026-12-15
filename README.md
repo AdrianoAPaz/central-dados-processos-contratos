@@ -72,6 +72,10 @@ a pasta `Atas de Registro de Preço` na raiz (ao lado de `Proc Adm N/` e de `Con
 por ata (`Ata 3-2026/`) contendo o PDF da ata (campos e itens) e a pasta `Anexos da ata 3-2026/` com os
 anexos dela.
 
+> **Envio desativado:** o botão **Enviar** está oculto no popup (contratos e processos), que mostra só o
+> **Gerar PDF**. Para reativar, troque `ENVIO_ATIVO` para `true` em
+> `browser-extension/src/popup/popup.js`.
+
 Pra funcionar, abra `compras.betha.cloud`, faça login e navegue por qualquer tela (é assim que a
 extensão captura a sessão). **No Compras o ano do processo é o exercício da sessão**: o popup mostra
 o exercício conectado, e pedir "45/2026" com a sessão em outro exercício dá um aviso — troque o
