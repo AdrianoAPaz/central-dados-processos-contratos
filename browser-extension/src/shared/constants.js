@@ -64,5 +64,8 @@ export const SUBRECURSOS_PROCESSO = {
 export const STORAGE_KEYS = {
   HEADERS: 'centralDados.headers',
   HEADERS_COMPRAS: 'centralDados.headersCompras',
+  // `{ userAccess, nome }` da entidade conectada em cada sistema.
+  ENTIDADE: 'centralDados.entidade',
+  ENTIDADE_COMPRAS: 'centralDados.entidadeCompras',
   BACKEND_URL: 'centralDados.backendUrl',
 }

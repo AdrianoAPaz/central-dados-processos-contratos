@@ -72,10 +72,13 @@
     font-size: 12px;
     font-weight: 500;
     padding: 7px 10px;
-    border-radius: 999px;
+    border-radius: 14px;
     margin-bottom: 14px;
     width: fit-content;
   }
+
+  .status .entidade { display: block; font-weight: 700; }
+  .status .entidade[hidden] { display: none; }
 
   .status .ponto {
     width: 7px;
@@ -278,8 +281,8 @@
   </div>
 
   <div class="conteudo">
-    <div id="status" class="status"><span class="ponto"></span><span id="statusTexto">Verificando sessão…</span></div>
-    <div id="statusCompras" class="status"><span class="ponto"></span><span id="statusComprasTexto">Verificando sessão…</span></div>
+    <div id="status" class="status"><span class="ponto"></span><span><span id="statusTexto">Verificando sessão…</span><span id="statusEntidade" class="entidade" hidden></span></span></div>
+    <div id="statusCompras" class="status"><span class="ponto"></span><span><span id="statusComprasTexto">Verificando sessão…</span><span id="statusComprasEntidade" class="entidade" hidden></span></span></div>
 
     <div class="card">
       <div class="campo">

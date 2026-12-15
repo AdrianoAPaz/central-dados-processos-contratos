@@ -31,11 +31,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true
   }
 
+  // Nome da entidade lido da página (ver content/bridge.js). Guardado junto do
+  // `userAccess` a que pertence: se a sessão mudar de entidade, o nome antigo
+  // deixa de valer sozinho (ver nomeEntidadeDaSessao).
+  if (message.type === 'entidade-da-pagina') {
+    const chave = message.sistema === 'compras' ? STORAGE_KEYS.ENTIDADE_COMPRAS : STORAGE_KEYS.ENTIDADE
+    chrome.storage.session
+      .set({ [chave]: { userAccess: message.userAccess, nome: message.nome } })
+      .catch(() => {})
+      .then(() => sendResponse({ ok: true }))
+    return true
+  }
+
   if (message.type === 'status') {
-    Promise.all([resolverHeaders(), resolverSessaoCompras()]).then(([h, compras]) =>
+    Promise.all([
+      resolverHeaders(),
+      resolverSessaoCompras(),
+      chrome.storage.session.get([STORAGE_KEYS.ENTIDADE, STORAGE_KEYS.ENTIDADE_COMPRAS]),
+    ]).then(([h, compras, entidades]) =>
       sendResponse({
         conectado: !!h,
+        entidade: nomeEntidadeDaSessao(h, entidades[STORAGE_KEYS.ENTIDADE]),
         comprasConectado: !!compras,
+        comprasEntidade: nomeEntidadeDaSessao(compras && compras.headers, entidades[STORAGE_KEYS.ENTIDADE_COMPRAS]),
         comprasExercicio: (compras && compras.contexto && compras.contexto.exercicio) || '',
       }),
     )
@@ -460,6 +478,13 @@ async function resolverHeaders() {
   const stored = await chrome.storage.session.get(STORAGE_KEYS.HEADERS)
   headersCapturados = stored[STORAGE_KEYS.HEADERS] || null
   return headersCapturados
+}
+
+// Nome da entidade da sessão, ou '' enquanto não foi lido da página ou quando o
+// guardado é de outra entidade — nunca mostra o nome de uma entidade diferente
+// da que as buscas vão usar.
+function nomeEntidadeDaSessao(headers, entidade) {
+  return headers && entidade && entidade.userAccess === headers.userAccess ? entidade.nome || '' : ''
 }
 
 function montarAuthorization(auth) {
