@@ -122,9 +122,20 @@ function valorObjetoProcesso(chave, valor, p) {
     const texto = descreverPessoasOuComissao(valor)
     if (texto) return texto
   }
-  // Ata gerada a partir de uma ata cancelada: a tela mostra o número dela.
-  if (/^ataCancelada/i.test(chave) && valor.numeroAta != null) {
+  // Ata ligada a outra: a cancelada que gerou esta, ou, nas ocorrências, a
+  // ata de destino/origem de uma transferência (`ataRegTransferenciaDestino`,
+  // `ataRegRecebTransferenciaOrigem`) e a nova ata de um cancelamento
+  // (`ataRegistroPrecoNova`, completada pelo service worker). A tela mostra o
+  // número dela ("88/2024").
+  if (/^ata(Cancelada|Reg)/i.test(chave) && valor.numeroAta != null) {
     return valor.anoAta != null ? `${valor.numeroAta}/${valor.anoAta}` : String(valor.numeroAta)
+  }
+  // Ocorrência que originou esta (recebimento por transferência): tipo e
+  // data/hora dela, ex.: "Transferência para outra ata (22/11/2023 14:08:59)".
+  if (chave === 'ocorrenciaOrigem' && (valor.tipoOcorrenciaDesc || valor.tipoOcorrencia)) {
+    const quando = valor.dhOcorrencia ? valorProcesso('dhOcorrencia', valor.dhOcorrencia, p) : ''
+    const tipo = String(valor.tipoOcorrenciaDesc || valor.tipoOcorrencia)
+    return quando ? `${tipo} (${quando})` : tipo
   }
   // `ataRegistroPreco` da ocorrência: a ata dona dela, só com id e flags —
   // mostra o número ("76/2025"), pelo id, nas atas do processo (2026-11-03,
@@ -1098,6 +1109,130 @@ function ordenarPorNumero(lista, numeroDe) {
     .map((e) => e.x)
 }
 
+// Ocorrências em ordem: pelo `sequencial` quando vier; senão pela data/hora
+// (`dhOcorrencia`, "2024-07-01 11:24:49" ordena como texto), sem data no fim.
+function ordenarOcorrencias(ocorrencias) {
+  if (ocorrencias.some((oc) => oc && oc.sequencial != null)) return ordenarPorNumero(ocorrencias, (oc) => oc && oc.sequencial)
+  const quando = (oc) => (oc && oc.dhOcorrencia ? String(oc.dhOcorrencia) : '￿')
+  return ocorrencias
+    .map((oc, i) => ({ oc, i }))
+    .sort((a, b) => quando(a.oc).localeCompare(quando(b.oc)) || a.i - b.i)
+    .map((e) => e.oc)
+}
+
+// Campos da ocorrência com os nomes da tela; chave fora da lista sai com o
+// nome separado em palavras (nada fica de fora).
+const ROTULOS_OCORRENCIA = {
+  ataRegistroPreco: 'Ata',
+  responsavel: 'Responsável',
+  tipoOcorrencia: 'Tipo de ocorrência',
+  tipoOcorrenciaDesc: 'Tipo de ocorrência',
+  tipoCancelamento: 'Tipo de cancelamento',
+  tipoCancelamentoDesc: 'Tipo de cancelamento',
+  situacaoSuspensao: 'Situação da suspensão',
+  situacaoSuspensaoDesc: 'Situação da suspensão',
+  dhOcorrencia: 'Data/hora da ocorrência',
+  justificativa: 'Justificativa',
+  ataRegTransferenciaDestino: 'Ata de destino da transferência',
+  ataRegRecebTransferenciaOrigem: 'Ata de origem da transferência',
+  ocorrenciaOrigem: 'Ocorrência de origem',
+  ataRegistroPrecoNova: 'Nova ata',
+  possuiOcorrenciaRenovacaoAnterior: 'Possui ocorrência de renovação anterior',
+}
+
+// `itensOcorrencia` (tabela própria) e `camposAdicionais` (bloco próprio) ficam de fora.
+const CHAVES_FORA_OCORRENCIA = ['itensOcorrencia', 'itens', 'itensAta', 'camposAdicionais']
+
+// Código com descrição ao lado (`tipoCancelamento` + `tipoCancelamentoDesc`):
+// a tela mostra só a descrição, então o código sai; sem descrição, fica.
+function camposOcorrencia(oc, p) {
+  const registro = oc || {}
+  return Object.entries(registro)
+    .filter(([chave]) => !CHAVES_FORA_OCORRENCIA.includes(chave))
+    .filter(([chave]) => registro[`${chave}Desc`] == null || registro[`${chave}Desc`] === '')
+    .map(([chave, valor]) => ({ label: ROTULOS_OCORRENCIA[chave] || formatarChave(chave), valor: valorProcesso(chave, valor, p) }))
+}
+
+// Quantidades/valores da raiz do item da ocorrência (o que a ocorrência mexeu
+// no item). Coluna só sai quando algum item tem valor diferente de zero; chave
+// fora desta lista sai com o nome separado em palavras (nada fica de fora).
+const COLUNAS_QTD_OCORRENCIA = {
+  quantidadeValorTransferido: 'Qtd. transferida',
+  quantidadeValorRecebidoTransf: 'Qtd. recebida por transferência',
+  saldoCancelarRevogar: 'Saldo a cancelar/revogar',
+  quantidadeCanceladaRevogada: 'Qtd. cancelada/revogada',
+  valorCanceladoRevogado: 'Valor cancelado/revogado (R$)',
+  valorTotal: 'Valor total (R$)',
+  quantidadeContratada: 'Qtd. contratada',
+  valorContratado: 'Valor contratado (R$)',
+  valorSaldo: 'Saldo (qtd.)',
+  quantidadeDevolvidaSupressao: 'Qtd. devolvida (supressão)',
+  quantidadeRenovadaTransferida: 'Qtd. renovada/transferida',
+}
+
+function valorUnitarioAta(v) {
+  const n = Number(v)
+  if (v == null || v === '' || Number.isNaN(n)) return ''
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+}
+
+function montarTabelaItensOcorrenciaComItemAta(itens) {
+  const itemAta = (it) => (it && it.ataRegistroPrecoItem && typeof it.ataRegistroPrecoItem === 'object' ? it.ataRegistroPrecoItem : {})
+  const numeroDe = (it) => {
+    const gerado = itemAta(it).processoAdministrativoItemGerado
+    return gerado && typeof gerado === 'object' ? gerado.numero : undefined
+  }
+  const ordenados = ordenarPorNumero(itens, numeroDe)
+  const chaves = []
+  for (const it of ordenados) {
+    for (const [chave, valor] of Object.entries(it || {})) {
+      if (chave === 'id' || typeof valor !== 'number' || valor === 0 || chaves.includes(chave)) continue
+      chaves.push(chave)
+    }
+  }
+  const conhecidas = Object.keys(COLUNAS_QTD_OCORRENCIA)
+  chaves.sort((a, b) => (conhecidas.includes(a) ? conhecidas.indexOf(a) : 99) - (conhecidas.includes(b) ? conhecidas.indexOf(b) : 99))
+  const texto = (v) => (v == null ? '' : String(v))
+  const materialDe = (it) => {
+    const item = itemAta(it)
+    return item.material && typeof item.material === 'object' ? item.material : {}
+  }
+  const unidadeDe = (it) => {
+    const material = materialDe(it)
+    return material.unidadeCompra && typeof material.unidadeCompra === 'object' ? texto(material.unidadeCompra.simbolo) : ''
+  }
+  // A unidade nem sempre vem no item da ocorrência (só o id da unidade, sem o
+  // símbolo): sem nenhuma, a coluna sai.
+  const comUnidade = ordenados.some((it) => unidadeDe(it) !== '')
+  return {
+    colunas: [
+      'Item',
+      'Material',
+      'Marca',
+      ...(comUnidade ? ['Unidade'] : []),
+      'Qtd. na ata',
+      'Valor unitário (R$)',
+      ...chaves.map((c) => COLUNAS_QTD_OCORRENCIA[c] || formatarChave(c)),
+    ],
+    linhas: ordenados.map((it) => {
+      const item = itemAta(it)
+      const material = materialDe(it)
+      const descricao = material.descricao || (item.materialEspecificacao && item.materialEspecificacao.nome)
+      return [
+        texto(numeroDe(it)),
+        [material.codigoMaterial, descricao].filter((v) => v != null && v !== '').join(' - '),
+        texto(item.descricaoMarca),
+        ...(comUnidade ? [unidadeDe(it)] : []),
+        formatarQuantidade(item.quantidade),
+        // Preço unitário pode ter 3-4 casas (0,109): duas cortariam o valor da tela.
+        valorUnitarioAta(item.valorUnitario),
+        ...chaves.map((c) => (/^valor/i.test(c) ? formatarValor(it[c]) : formatarQuantidade(it[c]))),
+      ]
+    }),
+    omitidas: 0,
+  }
+}
+
 // Itens vinculados a uma ocorrência da ata. Colunas iguais às da ata; cada
 // valor é buscado em qualquer nível do item. Se nada for resolvido em nenhum
 // item, a linha traz o JSON cru para análise manual (em vez de só traços).
@@ -1139,6 +1274,15 @@ export function montarTabelaItensOcorrencia(itens, ocorrencia) {
         omitidas: 0,
       }
     }
+  }
+  // Demais tipos (cancelamento, transferência para outra ata, recebimento por
+  // transferência…), formato confirmado ao vivo em 2026-12-15: o item da ata
+  // vem aninhado em `ataRegistroPrecoItem` e as quantidades da ocorrência na
+  // raiz. A busca genérica abaixo pegaria o número/saldo errados (o saldo da
+  // raiz vem 0 e há `numero` de endereço no meio), por isso esse formato tem
+  // colunas próprias.
+  if (itens.some((it) => it && it.ataRegistroPrecoItem && typeof it.ataRegistroPrecoItem === 'object')) {
+    return montarTabelaItensOcorrenciaComItemAta(itens)
   }
   const linhas = ordenarPorNumero(itens, (it) => acharChave(it, ['numeroItem', 'numero', 'item'])).map((it) => {
     const material = acharChave(it, ['descricaoMaterial', 'materialDescricao']) ?? (it && it.material && it.material.descricao)
@@ -1265,13 +1409,13 @@ export function montarAtasRegistroPreco(p) {
       // Ocorrências são adendos da ata: relatório próprio na pasta dela, um
       // bloco por ocorrência com todos os campos (pedido do usuário, 2026-11-03).
       // Sem nenhuma ocorrência, o documento não sai.
-      // Em ordem crescente de `sequencial` (a API não garante a ordem), pra
-      // "ocorrência 1, 2, 3…" seguir a numeração da tela.
-      ocorrencias: ordenarPorNumero(Array.isArray(raw && raw.ocorrencias) ? raw.ocorrencias : [], (oc) => oc && oc.sequencial).map((oc, i) => ({
-        titulo: `ocorrência ${i + 1}`,
-        campos: camposDe(oc, p, ['itensOcorrencia', 'itens', 'itensAta', 'camposAdicionais']),
+      // Em ordem cronológica (a API não garante a ordem), pra "ocorrência 1,
+      // 2, 3…" seguir a sequência dos fatos. O registro da ocorrência não traz
+      // `sequencial` (visto ao vivo em 2026-12-15): vale `dhOcorrencia`.
+      ocorrencias: ordenarOcorrencias(Array.isArray(raw && raw.ocorrencias) ? raw.ocorrencias : []).map((oc, i) => ({
+        titulo: oc && oc.tipoOcorrenciaDesc ? `ocorrência ${i + 1} (${oc.tipoOcorrenciaDesc})` : `ocorrência ${i + 1}`,
+        campos: camposOcorrencia(oc, p),
         dadosAdicionais: montarDadosAdicionais(oc && oc.camposAdicionais),
-        // Itens vinculados à ocorrência (formato não confirmado: busca tolerante).
         itens: montarTabelaItensOcorrencia(Array.isArray(oc && oc.itensOcorrencia) ? oc.itensOcorrencia : [], oc),
       })),
       tabelaAnexados: montarTabelaHistoricoAnexos(raw && raw.arquivos),
